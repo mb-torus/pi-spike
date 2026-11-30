@@ -1,0 +1,10 @@
+# Build output. Root-owned, because the build runs as root: sudo rm -rf work/
+work/
+
+# Private keys never belong in the repository.
+*.key
+
+# Terraform working files and state; the lock file is committed.
+.terraform/
+*.tfstate
+*.tfstate.*

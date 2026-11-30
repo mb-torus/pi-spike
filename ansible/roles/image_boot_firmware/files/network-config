@@ -1,0 +1,10 @@
+# netplan-compatible config applied by cloud-init on first boot only.
+# optional: true so a unit with nothing plugged into eth0 still reaches a login prompt
+# instead of stalling on systemd-networkd-wait-online. The hardened_network_time role
+# replaces this with the persistent-retry DHCPv4 config.
+network:
+  version: 2
+  ethernets:
+    eth0:
+      dhcp4: true
+      optional: true

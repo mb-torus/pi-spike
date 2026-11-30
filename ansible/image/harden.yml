@@ -1,0 +1,39 @@
+---
+# Packer build "harden": drives the throwaway QEMU VM that prepare.yml set up. Packer boots the
+# VM and starts this play; connecting, waiting and powering off are done here, because Packer's
+# own SSH communicator needs the per-build key at startup, before any build has made one.
+- name: Wait for the build VM and set its clock
+  hosts: hardened_hosts
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Wait for the VM to boot and accept SSH
+      ansible.builtin.wait_for_connection:
+        # Emulated boot (no KVM on the CI runner) is slow.
+        delay: 30
+        sleep: 10
+        timeout: 2700
+
+    # The VM has no network time source and its RTC is not reliably read. Set the clock to the
+    # build host's: CIS password-aging rules compare dates, and the prepare step stamped the
+    # build user's account with the host's date.
+    - name: Set the VM clock to the build host's
+      ansible.builtin.command: "date -u -s {{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+      become: true
+      changed_when: true
+
+- name: Harden the VM
+  ansible.builtin.import_playbook: ../site.yml
+
+# Packer is waiting for QEMU to exit, which it does when the guest powers off. Fire and forget:
+# the connection drops as the VM goes down.
+- name: Power the build VM off
+  hosts: hardened_hosts
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Power off
+      ansible.builtin.shell: sleep 2 && systemctl poweroff
+      async: 60
+      poll: 0
+      changed_when: true

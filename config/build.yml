@@ -1,0 +1,80 @@
+---
+# Shared build configuration: what is true of every image, whatever the platform. Packer passes
+# this file to every Ansible run (--extra-vars @config/build.yml), then the platform's file
+# (config/platforms/<platform>.yml), then the variant's file when there is one
+# (config/variants/<variant>.yml). Later files win.
+#
+# Packer also passes work_dir, harden_dir, repo_root, platform, variant and version.
+
+# --- version ---
+# Artifacts are named v<major>.<minor>, major zero-padded to two digits (v01.4). CI computes the
+# minor from the repository's tags: the highest v<major>.<n> tag plus one, or 1 when this major
+# has no tag yet. Raising this number therefore starts the new major at .1.
+version_major: 1
+
+# --- identity ---
+image_name: torus-ubuntu
+
+# --- distro ---
+suite: noble                    # Ubuntu 24.04 LTS
+ubuntu_version: "24.04"         # the same release, for the file name; keep in step with suite
+
+# --- determinism ---
+# Ubuntu snapshot service timestamp, YYYYMMDDTHHMMSSZ (UTC). Every Ubuntu package in the image
+# comes from the archive as it was at this moment. Moving it is a deliberate edit; when it moves,
+# re-check vm_kernel_abi in config/platforms/rpi5-arm64.yml, which names a kernel in this
+# snapshot.
+snapshot_id: "20260901T000000Z"
+
+# The timestamp must be in the URL. apt's "[snapshot=<id>]" source option does not redirect the
+# fetch to the snapshot service. The unified /ubuntu/ tree serves arm64 as well as amd64; the
+# ubuntu-ports tree on the snapshot service does not answer.
+mirror_base_url: "https://snapshot.ubuntu.com/ubuntu/{{ snapshot_id }}"
+
+# The bare suite pocket is frozen at release, so -updates and -security are included: the pin
+# then means "the archive as of snapshot_id".
+pockets:
+  - "{{ suite }}"
+  - "{{ suite }}-updates"
+  - "{{ suite }}-security"
+components: "main universe restricted multiverse"
+
+keyring: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+# --- Tailscale (IMAGE-051-tailscale-apt-repo) ---
+# Installed from Tailscale's own apt repository at this exact version, and the repository stays
+# configured in the image so the device updates it in place. The index keeps every version, so a
+# pin keeps resolving. Keep the version the same on every architecture.
+tailscale_version: "1.104.7"
+tailscale_repo_url: https://pkgs.tailscale.com/stable/ubuntu
+tailscale_keyring_src: "{{ repo_root }}/config/keys/tailscale-archive-keyring.gpg"
+tailscale_keyring: /usr/share/keyrings/tailscale-archive-keyring.gpg
+
+# --- updates on the device (PROVISION-016-in-place-updates, PROVISION-025-delayed-security-updates) ---
+# Security updates install automatically, nothing else does. PROVISION-059-security-update-delay-3-days:
+# an update waits this many whole days before it can install, because the device reads the security
+# pocket from an Ubuntu snapshot that old (roles/hardened_baseline, torus-security-source). 0 means
+# no delay. It is written to /etc/torus/security-update-delay.conf, where it can be changed on a
+# device. The unified tree is used because the ubuntu-ports tree on the snapshot service does not
+# answer, and apt's own snapshot mapping fails for ports.ubuntu.com.
+security_update_delay_days: 3
+security_snapshot_url: https://snapshot.ubuntu.com/ubuntu
+
+# --- paths ---
+# The base step writes base_rootfs_dir and nothing modifies it; hardening works on a copy. Once
+# the VM's disk is built from it, it is deleted to save runner disk unless keep_base_rootfs is
+# true. The seal writes the hardened result to rootfs_dir.
+keep_base_rootfs: false
+base_rootfs_dir: "{{ work_dir }}/rootfs-base"
+rootfs_dir: "{{ work_dir }}/rootfs"
+out_dir: "{{ work_dir }}/out"
+mnt_dir: "{{ work_dir }}/mnt"
+
+# BUILD-041-artifact-naming: torus-ubuntu-v<version>-<ubuntu release>[-<platform>]-<arch>.<ext>.
+# artifact_platform comes from the platform file (empty for bare metal) or the variant file.
+artifact_base: "{{ image_name }}-{{ version }}-{{ ubuntu_version }}{{ ('-' ~ artifact_platform) if artifact_platform else '' }}-{{ arch }}"
+img_path: "{{ out_dir }}/{{ artifact_base }}.img"
+
+# --- image layout (all platforms) ---
+# /tmp is a tmpfs (nodev, nosuid, noexec), so this is a ceiling on memory, not a reservation.
+tmp_size: 256M

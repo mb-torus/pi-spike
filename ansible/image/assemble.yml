@@ -1,0 +1,41 @@
+---
+# Packer build "assemble": turns the hardened VM disk into the finished artifacts.
+#   1. seal      - extract the disk, remove everything the build added
+#   2. firmware  - the platform's boot payload and the cloud-init seed
+#   3. assemble  - partition and write the .img
+#   4. release   - SBOM, compression, checksums
+#   5. installer - bare metal only: the installer ISO that carries the .img
+# Run on the build host, as root, by packer/image.pkr.hcl; not meant to be run by hand.
+- name: Seal the hardened rootfs and assemble the image
+  hosts: all
+  gather_facts: false
+  become: false
+  pre_tasks:
+    - name: Require root
+      ansible.builtin.command: id -u
+      register: image_uid
+      changed_when: false
+    - name: Stop unless root
+      ansible.builtin.assert:
+        that: image_uid.stdout == '0'
+        fail_msg: >-
+          The build needs root (chroot, loop devices, mounts). Run Packer with sudo, keeping
+          PATH: sudo env "PATH=$PATH" packer build ...
+  roles:
+    - role: image_seal
+      tags: [seal]
+    - role: image_boot_firmware
+      tags: [firmware]
+    - role: image_assemble
+      tags: [assemble]
+    - role: image_release
+      tags: [release]
+  post_tasks:
+    # TODO(stub): PROVISION-015-baremetal-installer-iso. A bootable ISO/USB that carries the
+    # compressed .img and writes it to a drive the operator picks. The approach is chosen, the
+    # mechanics are not designed. Until then the bare-metal build ships the .img.zst only.
+    - name: Build the bare-metal installer ISO
+      when: platform == 'baremetal-amd64'
+      ansible.builtin.debug:
+        msg: "STUB: the installer ISO is not built yet. Shipping {{ img_path | basename }}.zst only."
+      tags: [installer]

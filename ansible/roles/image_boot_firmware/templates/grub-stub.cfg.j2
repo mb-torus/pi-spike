@@ -1,0 +1,5 @@
+# On the EFI system partition. The signed GRUB reads this, finds the root filesystem by its UUID
+# and hands over to the real menu there.
+search --no-floppy --fs-uuid --set=root {{ root_fs_uuid }}
+set prefix=($root)/boot/grub
+configfile $prefix/grub.cfg

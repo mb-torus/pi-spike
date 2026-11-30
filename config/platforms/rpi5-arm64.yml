@@ -1,0 +1,93 @@
+---
+# Platform: Raspberry Pi 5, arm64. Everything here is specific to this hardware's boot chain,
+# disk layout and hardening VM. Packer passes it to every Ansible run after config/build.yml.
+
+platform: rpi5-arm64
+arch: arm64
+# The platform segment of the artifact name (BUILD-041-artifact-naming).
+artifact_platform: rpi5
+
+# --- apt sources the device updates from ---
+# Ubuntu serves arm64 from ports.ubuntu.com only; archive.ubuntu.com carries no arm64.
+apt_archive_url: http://ports.ubuntu.com/ubuntu-ports
+apt_security_url: http://ports.ubuntu.com/ubuntu-ports
+
+# --- boot ---
+# How the boot payload is made and where it goes (roles image_boot_firmware and image_assemble).
+boot_method: pi
+boot_mount: /boot/firmware
+# A file in the boot partition that exists only once the payload has been assembled.
+boot_marker: config.txt
+
+# --- packages ---
+# Added to base_packages (config/packages.yml) for this platform.
+# linux-firmware-raspi, not Debian's raspi-firmware (Debian's name; Ubuntu does not carry it).
+# No u-boot-rpi: nothing in Ubuntu's Pi package set depends on it. u-boot-tools IS needed - flash-kernel's "Raspberry
+# Pi 5 Model B" db entry lists Required-Packages: u-boot-tools and calls mkimage to generate
+# boot.scr; without it flash-kernel errors out partway. linux-firmware cannot be trimmed - it is
+# a hard Depends of linux-image-raspi.
+platform_packages:
+  - linux-image-raspi
+  - linux-firmware
+  - linux-firmware-raspi
+  - flash-kernel
+  - u-boot-tools
+
+# --- hardening VM ---
+# The VM boots Ubuntu's generic arm64 kernel, not the Pi kernel (which has no virtio drivers).
+# That kernel comes from the same snapshot, is passed to QEMU directly, and is never installed
+# into the image; its modules are copied into the VM's disk copy only, and the seal removes
+# them. 6.8.0-138 is the highest generic ABI in snapshot_id, and its config builds virtio-blk,
+# virtio-pci, virtio-net and ext4 in, so the VM needs no initramfs. Re-check both when
+# snapshot_id moves. VM CPUs, memory and accelerator are Packer variables (packer/image.pkr.hcl).
+vm_kernel_abi: "6.8.0-138"
+# The VM's kernel is not the image's (the Pi kernel has no virtio drivers), so the seal removes it.
+vm_kernel_in_image: false
+# Free space the rootfs copy must leave on the VM disk for what the roles install.
+vm_free_min_mb: 4096
+
+# --- partition identity ---
+# Root is identified by PARTUUID, not by filesystem LABEL. A LABEL lives in the
+# filesystem superblock, so any mkfs destroys it; a PARTUUID lives in the partition
+# table and survives reformatting. That matters because rpi-sb-provisioner partitions
+# and formats the target storage itself rather than writing the image raw, so a
+# label-based root= is a plausible first-boot failure and a PARTUUID-based one is not.
+#
+# For an MBR (msdos) table the PARTUUID is <4-byte disk identifier>-<2-digit index>, so
+# fixing the disk identifier here makes both PARTUUIDs known constants that the boot-firmware
+# step can bake into cmdline.txt and /etc/fstab before the assemble step has even created the
+# table. Labels are still set as well - they cost nothing and are useful for humans - they are
+# simply not what the boot depends on.
+disk_id: "0x5ec40001"          # arbitrary but must stay fixed
+boot_partuuid: "{{ disk_id[2:] }}-01"
+root_partuuid: "{{ disk_id[2:] }}-02"
+# How /etc/fstab names the partitions.
+root_fstab_id: "PARTUUID={{ root_partuuid }}"
+boot_fstab_id: "PARTUUID={{ boot_partuuid }}"
+# Root only: FAT's default mount makes every file world-readable.
+boot_fstab_opts: umask=0077
+
+# --- target board ---
+# Exact string from flash-kernel's db (/usr/share/flash-kernel/db/all.db). The entry also
+# supplies DTB-Id: bcm2712-rpi-5-b.dtb and Method: pi.
+pi_machine: "Raspberry Pi 5 Model B"
+pi_dtb: bcm2712-rpi-5-b.dtb
+
+# --- image layout ---
+boot_part_size_mb: 512         # FAT32, holds /boot/firmware (kernel, initrd, DTBs, config.txt)
+root_part_size_mb: 4096        # ext4; base rootfs only - grows via cloud-init growpart/resizefs
+                               # on first boot to fill the real SSD. NOTE: verify the built
+                               # rootfs fits before the assemble step (linux-firmware alone is ~1GB).
+
+# --- CIS exceptions that follow from this platform ---
+# The Pi boots from cmdline.txt, not GRUB. These rules edit /etc/default/grub or grub.cfg and
+# fail outright when it does not exist (they grep it and treat a missing file as an error).
+# 1.4.1 and 1.4.2 (bootloader password and its file permissions) do not apply: there is no
+# bootloader to protect. The other three are real controls, kept by other means: 1.3.1.2
+# (apparmor enabled in the bootloader), 6.2.1.3 (audit=1) and 6.2.1.4 (audit_backlog_limit) are
+# satisfied by kernel parameters in the cmdline.txt that the image_boot_firmware role writes.
+ubtu24cis_rule_1_3_1_2: false
+ubtu24cis_rule_1_4_1: false
+ubtu24cis_rule_1_4_2: false
+ubtu24cis_rule_6_2_1_3: false
+ubtu24cis_rule_6_2_1_4: false

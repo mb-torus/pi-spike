@@ -1,0 +1,90 @@
+---
+# The x64 UEFI boot payload (boot_method: grub-efi). The kernel and initramfs are already in
+# /boot, put there by the linux-image-generic package. What is added here:
+#   * Ubuntu's signed shim and GRUB on the EFI system partition, at the removable-media path
+#     (EFI/BOOT/BOOTX64.EFI) so the firmware finds them without an NVRAM entry, and again under
+#     EFI/ubuntu where the signed GRUB looks for its config
+#   * a stub grub.cfg on the ESP that finds the root filesystem by UUID, and the real menu in
+#     /boot/grub/grub.cfg on it
+# Nothing runs grub-install or update-grub: they read the build host's disks. Included by
+# main.yml inside its chroot-binds block.
+
+- name: Find the image's kernel
+  ansible.builtin.find:
+    paths: "{{ rootfs_dir }}/boot"
+    patterns: "vmlinuz-*-generic"
+  register: image_boot_firmware_kernels
+
+- name: Stop unless there is exactly one kernel
+  ansible.builtin.assert:
+    that: image_boot_firmware_kernels.files | length == 1
+    fail_msg: >-
+      expected exactly one /boot/vmlinuz-*-generic, found {{ image_boot_firmware_kernels.files | length }}.
+      Is linux-image-generic in platform_packages?
+
+- name: Record the kernel version
+  ansible.builtin.set_fact:
+    image_boot_firmware_kver: "{{ image_boot_firmware_kernels.files[0].path | basename | regex_replace('^vmlinuz-', '') }}"
+
+- name: Look at the initramfs
+  ansible.builtin.stat:
+    path: "{{ rootfs_dir }}/boot/initrd.img-{{ image_boot_firmware_kver }}"
+  register: image_boot_firmware_initrd
+
+- name: Stop if the kernel has no initramfs
+  ansible.builtin.assert:
+    that: image_boot_firmware_initrd.stat.exists and image_boot_firmware_initrd.stat.size > 0
+    fail_msg: "/boot/initrd.img-{{ image_boot_firmware_kver }} is missing. Is initramfs-tools in platform_packages?"
+
+- name: Create the ESP directories
+  ansible.builtin.file:
+    path: "{{ image_boot_firmware_fw_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - EFI/BOOT
+    - EFI/ubuntu
+
+# cp -L inside the chroot: some of these are symlinks, and a link followed from the build host
+# would point at the host's files.
+- name: Copy the signed boot loaders onto the ESP
+  ansible.builtin.command:
+    argv:
+      - chroot
+      - "{{ rootfs_dir }}"
+      - cp
+      - -L
+      - "{{ item.src }}"
+      - "{{ boot_mount }}/{{ item.dest }}"
+  loop:
+    - { src: /usr/lib/shim/shimx64.efi.signed.latest, dest: EFI/BOOT/BOOTX64.EFI }
+    - { src: /usr/lib/shim/shimx64.efi.signed.latest, dest: EFI/ubuntu/shimx64.efi }
+    - { src: /usr/lib/shim/mmx64.efi, dest: EFI/BOOT/mmx64.efi }
+    - { src: /usr/lib/shim/mmx64.efi, dest: EFI/ubuntu/mmx64.efi }
+    - { src: /usr/lib/shim/fbx64.efi, dest: EFI/BOOT/fbx64.efi }
+    - { src: /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed, dest: EFI/BOOT/grubx64.efi }
+    - { src: /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed, dest: EFI/ubuntu/grubx64.efi }
+  loop_control:
+    label: "{{ item.dest }}"
+  changed_when: true
+
+- name: Write the stub grub.cfg on the ESP
+  ansible.builtin.template:
+    src: grub-stub.cfg.j2
+    dest: "{{ image_boot_firmware_fw_dir }}/{{ item }}/grub.cfg"
+    mode: "0644"
+  loop:
+    - EFI/BOOT
+    - EFI/ubuntu
+
+- name: Create /boot/grub
+  ansible.builtin.file:
+    path: "{{ rootfs_dir }}/boot/grub"
+    state: directory
+    mode: "0755"
+
+- name: Write the GRUB menu
+  ansible.builtin.template:
+    src: grub.cfg.j2
+    dest: "{{ rootfs_dir }}/boot/grub/grub.cfg"
+    mode: "0600"

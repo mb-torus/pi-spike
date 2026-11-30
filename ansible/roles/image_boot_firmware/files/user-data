@@ -1,0 +1,17 @@
+#cloud-config
+# Base image seed - no credentials by design. See the image_boot_firmware role.
+
+# No hardware RTC on the Pi: a unit that has sat on a shelf for months boots with a
+# stale clock, and apt then rejects the archive Release file as "not valid yet". chrony
+# steps the clock shortly after boot, but apt can run before that.
+apt:
+  conf: |
+    Acquire {
+      Check-Date "false";
+    };
+
+# No password authentication. No users are declared here, so cloud-init creates only Ubuntu's
+# default account, locked and with no authorized keys. The way in over the network before
+# enrollment is the break-glass account, which accepts only an SSH certificate
+# (roles/hardened_breakglass).
+ssh_pwauth: false

@@ -1,0 +1,161 @@
+---
+# Turns the hardened VM disk into the rootfs the rest of the pipeline uses, and seals it: the
+# build VM never happened as far as the image can tell. Offline; nothing boots.
+#   1. copies the disk's contents into rootfs_dir
+#   2. removes the build user, everything the prepare step injected, build scratch, logs, apt
+#      lists, and anything that would give two units the same identity
+#   3. empties /etc/machine-id (kept as an empty file: it is the bind-mount target for the
+#      writable machine-id)
+
+- name: Look at the hardened disk
+  ansible.builtin.stat:
+    path: "{{ image_seal_disk }}"
+  register: image_seal_disk_stat
+
+- name: Stop if the hardening build left no disk
+  ansible.builtin.assert:
+    that: image_seal_disk_stat.stat.exists and image_seal_disk_stat.stat.size > 0
+    fail_msg: "{{ image_seal_disk }} not found. Run the whole pipeline: packer build -parallel-builds=1 ..."
+
+# Like the base step: refuse rather than half-overwrite a stale tree.
+- name: Look for an existing sealed rootfs
+  ansible.builtin.find:
+    paths: "{{ rootfs_dir }}"
+    file_type: any
+  register: image_seal_existing
+
+- name: Stop if the sealed rootfs already exists
+  ansible.builtin.assert:
+    that: image_seal_existing.matched == 0
+    fail_msg: "{{ rootfs_dir }} is not empty. Remove it first: sudo rm -rf {{ rootfs_dir }}"
+
+- name: Check every removal path is relative and stays inside the tree
+  ansible.builtin.assert:
+    that:
+      - not item.startswith('/')
+      - "'..' not in item"
+    fail_msg: "image_seal_remove_paths entry '{{ item }}' must be relative and contain no '..'."
+  loop: "{{ image_seal_remove_paths + image_seal_delete_files_in + image_seal_empty_dirs }}"
+
+# --- 1. Extract. The qcow2 is converted to raw (sparse) so it can be loop-mounted, then deleted.
+# A VM that was powered off cleanly leaves a clean filesystem; one that was not would mean the
+# run was cut short and the contents cannot be trusted.
+- name: Check qemu-img is installed
+  ansible.builtin.command: which qemu-img
+  changed_when: false
+
+- name: Convert the VM disk to raw
+  ansible.builtin.command: "qemu-img convert -f qcow2 -O raw {{ image_seal_disk }} {{ image_seal_raw }}"
+  changed_when: true
+
+- name: Remove the qcow2 disk
+  ansible.builtin.file:
+    path: "{{ image_seal_disk }}"
+    state: absent
+
+- name: Check the disk's filesystem
+  ansible.builtin.command: "e2fsck -fn {{ image_seal_raw }}"
+  changed_when: false
+
+- name: Create the mount point and the rootfs directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ image_seal_mnt }}"
+    - "{{ rootfs_dir }}"
+
+- name: Extract the disk's contents
+  block:
+    - name: Mount the disk read-only
+      ansible.posix.mount:
+        path: "{{ image_seal_mnt }}"
+        src: "{{ image_seal_raw }}"
+        fstype: ext4
+        opts: ro,loop
+        state: ephemeral
+    - name: Copy the contents out
+      ansible.posix.synchronize:
+        src: "{{ image_seal_mnt }}/"
+        dest: "{{ rootfs_dir }}/"
+        archive: true
+        rsync_opts:
+          - "-H"
+          - "-A"
+          - "-X"
+          - "--numeric-ids"
+  always:
+    - name: Unmount the disk
+      ansible.posix.mount:
+        path: "{{ image_seal_mnt }}"
+        state: unmounted
+
+# The contents are in rootfs_dir now. (If the extraction failed the raw disk stays, to inspect.)
+- name: Remove the raw disk
+  ansible.builtin.file:
+    path: "{{ image_seal_raw }}"
+    state: absent
+
+# --- 2. Seal. ---
+
+# The build user: account entries, private group, subuid/subgid ranges and home. --force
+# because nothing is running here to be "logged in", and /proc is not mounted. Its exit code is
+# not trusted (a missing mail spool alone makes it non-zero); the next task checks the result.
+- name: Remove the build user
+  ansible.builtin.command: "chroot {{ rootfs_dir }} userdel --force --remove {{ image_seal_build_user }}"
+  failed_when: false
+  changed_when: true
+
+- name: Stop if the build user is still there
+  ansible.builtin.command: "chroot {{ rootfs_dir }} getent passwd {{ image_seal_build_user }}"
+  register: image_seal_user_left
+  changed_when: false
+  failed_when: image_seal_user_left.rc != 2
+
+# Everything the prepare step injected, build scratch and per-unit identity.
+- name: Find the paths to remove
+  ansible.builtin.find:
+    paths: "{{ rootfs_dir }}/{{ item | dirname }}"
+    patterns: "{{ item | basename }}"
+    file_type: any
+    # Several entries are dotfiles (root/.ansible, root/.cache); find skips those by default.
+    hidden: true
+  loop: "{{ image_seal_remove_paths }}"
+  register: image_seal_found
+
+- name: Remove them
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ image_seal_found.results | map(attribute='files') | flatten | map(attribute='path') | list }}"
+
+# The VM's kernel modules; the path carries the ABI, so it is not in the shared list. Not on a
+# platform whose image has that kernel (vm_kernel_in_image): the modules are the image's own.
+- name: Remove the VM kernel's modules
+  ansible.builtin.file:
+    path: "{{ rootfs_dir }}/usr/lib/modules/{{ vm_kernel_abi }}-generic"
+    state: absent
+  when: not (vm_kernel_in_image | default(false) | bool)
+
+# Logs and apt lists: files go, directories stay (auditd, rsyslog, journald and apt expect them).
+- name: Delete files in log and apt-list directories
+  ansible.builtin.command: "find {{ rootfs_dir }}/{{ item }} -type f -delete"
+  loop: "{{ image_seal_delete_files_in }}"
+  changed_when: true
+  failed_when: false
+
+- name: Empty scratch and journal directories
+  ansible.builtin.command: "find {{ rootfs_dir }}/{{ item }} -mindepth 1 -delete"
+  args:
+    removes: "{{ rootfs_dir }}/{{ item }}"
+  loop: "{{ image_seal_empty_dirs }}"
+  changed_when: true
+
+# machine-id: empty, not absent.
+- name: Empty /etc/machine-id
+  ansible.builtin.copy:
+    dest: "{{ rootfs_dir }}/etc/machine-id"
+    content: ""
+    force: true
+    mode: "0644"

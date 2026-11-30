@@ -1,0 +1,6 @@
+# Control-host tooling for the pipeline (installed into a venv by CI). Exact pins: see
+# requirements.yml for why nothing floats.
+#
+# 2.18 rather than newer: the CIS role's declared minimum is 2.16.1 and ansible-core 2.19
+# changed templating semantics enough to break roles written against earlier releases.
+ansible-core==2.18.19

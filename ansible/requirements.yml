@@ -1,0 +1,24 @@
+---
+# Every entry is pinned to one exact version, so a build is repeatable.
+#
+# Packer installs these with ansible-galaxy (the "prepare" build) before the VM boots; the VM itself is offline.
+# The control-host Python tooling (ansible-core) is pinned in requirements.txt.
+
+collections:
+  # The three collections the CIS role declares in its meta/main.yml. ansible-galaxy does not
+  # install a role's collection dependencies, so they are listed here.
+  - name: ansible.posix
+    version: 2.2.2
+  - name: community.general
+    version: 12.6.6
+  - name: community.crypto
+    version: 3.5.1
+
+roles:
+  # CIS Ubuntu 24.04 Level 2 Server via ansible-lockdown. Pinned to the commit behind release
+  # tag 1.8.0 rather than the tag itself: a tag can be moved, a commit cannot.
+  # Source: https://github.com/ansible-lockdown/UBUNTU24-CIS
+  - name: ansible-lockdown.UBUNTU24-CIS
+    src: https://github.com/ansible-lockdown/UBUNTU24-CIS
+    scm: git
+    version: 3a2f05b9a8040eb869fd14fdca882aae4f68733b

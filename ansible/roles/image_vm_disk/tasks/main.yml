@@ -1,0 +1,336 @@
+---
+# Builds the hardening VM's disk: a copy of the base rootfs plus what the VM needs to boot,
+# be reached, and stay offline. The base rootfs itself is not modified. The VM boots Ubuntu's
+# generic kernel (direct-booted by QEMU), and the roles run inside it (ansible/site.yml). On
+# rpi5-arm64 that kernel is downloaded from the snapshot and never installed in the image; on a
+# platform with vm_kernel_in_image (baremetal-amd64) it is the image's own, taken from the base rootfs.
+#
+# What is added to the copy, and none of it may reach the image (the seal removes it):
+#   * the build user: a non-root `packer` account with a per-build key and passwordless sudo
+#   * the generic kernel's modules, when the image's kernel is not that kernel (the Pi kernel
+#     has no virtio drivers)
+#   * an offline apt: a config that gives apt no sources at all, so every `apt update` the roles
+#     run succeeds without a network. Every package is already in the rootfs from the base step
+#   * a DHCP .network file for the VM's NIC, and cloud-init disabled (its datasource probing
+#     would stall the boot)
+
+- name: Check the host has the tools this step needs
+  ansible.builtin.command: "which {{ item }}"
+  loop: "{{ image_vm_disk_host_tools }}"
+  changed_when: false
+
+- name: Look at the base rootfs
+  ansible.builtin.stat:
+    path: "{{ base_rootfs_dir }}/{{ item }}"
+    follow: true
+  loop:
+    - usr/bin/python3
+    - usr/bin/sudo
+    - usr/sbin/nft
+    - usr/sbin/useradd
+  register: image_vm_disk_base_files
+
+# These come from config/packages.yml. A base rootfs built before they were added would fail
+# deep inside the VM run; fail here instead.
+- name: Stop if the base rootfs lacks what the roles need
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "{{ item.item }} is missing from the base rootfs. Rebuild it; the package allowlist has grown."
+  loop: "{{ image_vm_disk_base_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Look at /lib in the base rootfs
+  ansible.builtin.stat:
+    path: "{{ base_rootfs_dir }}/lib"
+  register: image_vm_disk_base_lib
+
+- name: Stop if the base rootfs is not usr-merged
+  ansible.builtin.assert:
+    that: image_vm_disk_base_lib.stat.islnk
+    fail_msg: "The base rootfs is not usr-merged (/lib is not a symlink)."
+
+# Wholly derived from the base rootfs and the pins; never reused.
+- name: Start from an empty harden directory
+  ansible.builtin.file:
+    path: "{{ harden_dir }}"
+    state: absent
+
+- name: Create the harden directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ harden_dir }}"
+    - "{{ image_vm_disk_kernel_dir }}/debs"
+    - "{{ image_vm_disk_kernel_dir }}/x"
+    - "{{ image_vm_disk_apt_state }}/lists/partial"
+    - "{{ image_vm_disk_apt_state }}/cache/archives/partial"
+
+# --- The VM's kernel. ---
+# rpi5-arm64: Ubuntu generic from the same snapshot, never installed in the image.
+
+- name: Get the VM's kernel from the snapshot
+  when: not (vm_kernel_in_image | default(false) | bool)
+  block:
+
+    - name: Write the private apt sources for the snapshot
+      ansible.builtin.copy:
+        dest: "{{ image_vm_disk_apt_state }}/sources.list"
+        mode: "0644"
+        content: |
+          {% for pocket in pockets %}
+          deb [signed-by={{ keyring }}] {{ mirror_base_url }} {{ pocket }} {{ components }}
+          {% endfor %}
+
+    - name: Write the private apt status file
+      ansible.builtin.copy:
+        dest: "{{ image_vm_disk_apt_state }}/status"
+        content: ""
+        mode: "0644"
+
+    - name: Fetch the snapshot's package indexes
+      ansible.builtin.command:
+        argv: "{{ ['apt-get'] + image_vm_disk_apt_opts + ['-qq', 'update'] }}"
+      changed_when: true
+
+    - name: Download the generic kernel and its modules
+      ansible.builtin.command:
+        argv: "{{ ['apt-get'] + image_vm_disk_apt_opts + ['-qq', 'download', 'linux-image-unsigned-' ~ vm_kernel_abi ~ '-generic', 'linux-modules-' ~ vm_kernel_abi ~ '-generic'] }}"
+        chdir: "{{ image_vm_disk_kernel_dir }}/debs"
+      changed_when: true
+
+    - name: Find the kernel packages
+      ansible.builtin.find:
+        paths: "{{ image_vm_disk_kernel_dir }}/debs"
+        patterns: "*.deb"
+      register: image_vm_disk_kernel_debs
+
+    - name: Unpack the kernel packages
+      ansible.builtin.command: "dpkg-deb -x {{ item.path }} {{ image_vm_disk_kernel_dir }}/x"
+      loop: "{{ image_vm_disk_kernel_debs.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      changed_when: true
+
+    # Ubuntu's arm64 vmlinuz is a gzip of the raw Image; QEMU's -kernel wants the Image.
+    - name: Unpack the kernel Image
+      ansible.builtin.shell: "gzip -dc {{ image_vm_disk_kernel_dir }}/x/boot/vmlinuz-{{ vm_kernel_abi }}-generic > {{ image_vm_disk_kernel_dir }}/Image"
+      changed_when: true
+
+    - name: Read the Image's magic number
+      ansible.builtin.command: "od -An -tx1 -j56 -N4 {{ image_vm_disk_kernel_dir }}/Image"
+      register: image_vm_disk_kernel_magic
+      changed_when: false
+
+    - name: Stop if that is not an arm64 Image
+      ansible.builtin.assert:
+        that: image_vm_disk_kernel_magic.stdout | replace(' ', '') | trim == '41524d64'
+        fail_msg: "{{ image_vm_disk_kernel_dir }}/Image is not a raw arm64 Image (no ARM64 magic at offset 56)."
+
+    - name: Remove the private apt state
+      ansible.builtin.file:
+        path: "{{ image_vm_disk_apt_state }}"
+        state: absent
+
+# baremetal-amd64: the image's own kernel, out of the base rootfs (which is deleted below). An x86
+# vmlinuz is a bzImage, which QEMU boots as it is.
+- name: Take the VM's kernel from the base rootfs
+  when: vm_kernel_in_image | default(false) | bool
+  block:
+    - name: Find the base rootfs's kernel
+      ansible.builtin.find:
+        paths: "{{ base_rootfs_dir }}/boot"
+        patterns: "vmlinuz-*-generic"
+      register: image_vm_disk_image_kernels
+
+    - name: Stop unless there is exactly one kernel
+      ansible.builtin.assert:
+        that: image_vm_disk_image_kernels.files | length == 1
+        fail_msg: >-
+          expected exactly one /boot/vmlinuz-*-generic in the base rootfs, found
+          {{ image_vm_disk_image_kernels.files | length }}. Is linux-image-generic in platform_packages?
+
+    - name: Put it where Packer boots it from
+      ansible.builtin.copy:
+        src: "{{ image_vm_disk_image_kernels.files[0].path }}"
+        dest: "{{ image_vm_disk_kernel_dir }}/vmlinuz"
+        remote_src: true
+        mode: "0644"
+
+    - name: Read the kernel's header magic
+      ansible.builtin.command: "od -An -c -j514 -N4 {{ image_vm_disk_kernel_dir }}/vmlinuz"
+      register: image_vm_disk_kernel_magic_x86
+      changed_when: false
+
+    - name: Stop if that is not an x86 bzImage
+      ansible.builtin.assert:
+        that: image_vm_disk_kernel_magic_x86.stdout | replace(' ', '') | trim == 'HdrS'
+        fail_msg: "{{ image_vm_disk_kernel_dir }}/vmlinuz is not an x86 bzImage (no HdrS at offset 514)."
+
+# --- The VM disk: a copy of the base rootfs plus the pieces listed at the top. ---
+
+- name: Copy the base rootfs
+  ansible.posix.synchronize:
+    src: "{{ base_rootfs_dir }}/"
+    dest: "{{ image_vm_disk_tree }}/"
+    archive: true
+    rsync_opts:
+      - "-H"
+      - "-A"
+      - "-X"
+      - "--numeric-ids"
+
+# The tree holds everything now. The base rootfs is a few GB the runner needs for the rest of the
+# build, so it goes unless keep_base_rootfs is set (config/build.yml).
+- name: Remove the base rootfs
+  ansible.builtin.file:
+    path: "{{ base_rootfs_dir }}"
+    state: absent
+  when: not (keep_base_rootfs | default(false) | bool)
+
+# Modules: only the VM needs these; the seal deletes them. (Not on a platform whose image has the
+# kernel: its modules are in the rootfs already.) depmod is run from the host because
+# the package ships no modules.dep (its postinst generates it).
+- name: Copy the generic kernel's modules into the VM tree
+  when: not (vm_kernel_in_image | default(false) | bool)
+  ansible.posix.synchronize:
+    src: "{{ image_vm_disk_kernel_dir }}/x/lib/modules/{{ vm_kernel_abi }}-generic"
+    dest: "{{ image_vm_disk_tree }}/usr/lib/modules/"
+    archive: true
+
+- name: Generate the module dependency data
+  when: not (vm_kernel_in_image | default(false) | bool)
+  ansible.builtin.command: "depmod -b {{ image_vm_disk_tree }} {{ vm_kernel_abi }}-generic"
+  changed_when: true
+
+# Offline apt.
+- name: Give the VM's apt no sources
+  ansible.builtin.copy:
+    src: 00hardened-offline-build
+    dest: "{{ image_vm_disk_tree }}/etc/apt/apt.conf.d/00hardened-offline-build"
+    mode: "0644"
+
+- name: Give the VM's NIC a DHCP configuration
+  ansible.builtin.copy:
+    src: 05-hardened-build-vm.network
+    dest: "{{ image_vm_disk_tree }}/etc/systemd/network/05-hardened-build-vm.network"
+    mode: "0644"
+
+- name: Enable systemd-networkd in the VM
+  ansible.builtin.command: "systemctl --quiet --root={{ image_vm_disk_tree }} enable systemd-networkd.service"
+  changed_when: true
+
+- name: Disable cloud-init in the VM
+  ansible.builtin.file:
+    path: "{{ image_vm_disk_tree }}/etc/cloud/cloud-init.disabled"
+    state: touch
+    mode: "0644"
+
+# --- The build user. Locked password (key only). Ownership comes from the tree's own database:
+# the host has no such user, so name lookups here would fail. ---
+
+- name: Make a per-build SSH key
+  ansible.builtin.command:
+    argv:
+      - ssh-keygen
+      - -q
+      - -t
+      - ed25519
+      - -N
+      - ""
+      - -C
+      - "image-build {{ version }}"
+      - -f
+      - "{{ image_vm_disk_key }}"
+    creates: "{{ image_vm_disk_key }}"
+
+- name: Create the build user inside the VM tree
+  ansible.builtin.command:
+    argv:
+      - chroot
+      - "{{ image_vm_disk_tree }}"
+      - useradd
+      - --create-home
+      - --shell
+      - /bin/bash
+      - --uid
+      - "{{ image_vm_disk_uid }}"
+      - --user-group
+      - "{{ image_vm_disk_user }}"
+  changed_when: true
+
+- name: Lock the build user's password
+  ansible.builtin.command: "chroot {{ image_vm_disk_tree }} usermod --password * {{ image_vm_disk_user }}"
+  changed_when: true
+
+- name: Look up the build user's group
+  ansible.builtin.command: "chroot {{ image_vm_disk_tree }} id -g {{ image_vm_disk_user }}"
+  register: image_vm_disk_gid
+  changed_when: false
+
+- name: Create the build user's .ssh directory
+  ansible.builtin.file:
+    path: "{{ image_vm_disk_tree }}/home/{{ image_vm_disk_user }}/.ssh"
+    state: directory
+    owner: "{{ image_vm_disk_uid }}"
+    group: "{{ image_vm_disk_gid.stdout }}"
+    mode: "0700"
+
+- name: Authorize the per-build key
+  ansible.builtin.copy:
+    src: "{{ image_vm_disk_key }}.pub"
+    dest: "{{ image_vm_disk_tree }}/home/{{ image_vm_disk_user }}/.ssh/authorized_keys"
+    remote_src: true
+    owner: "{{ image_vm_disk_uid }}"
+    group: "{{ image_vm_disk_gid.stdout }}"
+    mode: "0600"
+
+# The line starts with the user name, which is what ubtu24cis_sudoers_exclude_nopasswd_list
+# matches on.
+- name: Give the build user passwordless sudo
+  ansible.builtin.copy:
+    dest: "{{ image_vm_disk_tree }}/etc/sudoers.d/90-packer-build"
+    content: "{{ image_vm_disk_user }} ALL=(ALL) NOPASSWD:ALL\n"
+    owner: root
+    group: root
+    mode: "0440"
+
+# --- The disk itself. Packer opens it (and resizes it, to vm_disk_mb, as a no-op). ---
+
+- name: Measure the VM tree
+  ansible.builtin.command: "du -sm {{ image_vm_disk_tree }}"
+  register: image_vm_disk_du
+  changed_when: false
+
+- name: Stop if the tree leaves too little room on the VM disk
+  ansible.builtin.assert:
+    that: (image_vm_disk_du.stdout.split()[0] | int) + vm_free_min_mb <= vm_disk_mb | int
+    fail_msg: >-
+      The VM tree is {{ image_vm_disk_du.stdout.split()[0] }} MB and the disk is {{ vm_disk_mb }} MB;
+      the roles need {{ vm_free_min_mb }} MB free. Raise vm_disk_mb (Packer variable).
+
+- name: Create the sparse raw disk file
+  community.general.filesize:
+    path: "{{ image_vm_disk_raw }}"
+    size: "{{ vm_disk_mb }}MiB"
+    sparse: true
+
+- name: Populate the disk from the tree
+  ansible.builtin.command: "mke2fs -q -t ext4 -L hardened-vm -d {{ image_vm_disk_tree }} -F {{ image_vm_disk_raw }}"
+  changed_when: true
+
+- name: Remove the tree
+  ansible.builtin.file:
+    path: "{{ image_vm_disk_tree }}"
+    state: absent
+
+- name: Convert the disk to qcow2
+  ansible.builtin.command: "qemu-img convert -f raw -O qcow2 {{ image_vm_disk_raw }} {{ image_vm_disk_file }}"
+  changed_when: true
+
+- name: Remove the raw disk
+  ansible.builtin.file:
+    path: "{{ image_vm_disk_raw }}"
+    state: absent

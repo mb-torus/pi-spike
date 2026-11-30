@@ -1,0 +1,92 @@
+---
+# Package allowlist for the base image (the mmdebstrap --include list). Comments are free; the
+# list is what counts.
+#
+# Base scope for every platform: minimal networking and every package the hardening VM needs,
+# because that VM is offline. Tailscale is added by the base step from its own repository
+# (config/build.yml). JumpCloud is not in the image; it installs at first boot
+# (PROVISION-052-jumpcloud-firstboot-install). Deliberately small, not yet minimal.
+# The kernel and boot packages are the platform's: platform_packages in config/platforms/<platform>.yml.
+base_packages:
+  # --- init / base system ---
+  # apt is explicit: mmdebstrap --variant=minbase is an alias for 'required', which does
+  # NOT include apt (apt is priority 'important'). mmdebstrap resolves and downloads with
+  # the HOST's apt and installs with dpkg in the chroot, so without this the rootfs ships
+  # with dpkg but no apt - and the hardening play uses ansible.builtin.apt.
+  - apt
+  - systemd
+  # systemd-sysv ships /usr/sbin/init. Without it the kernel has no init to exec and the
+  # unit panics on boot - minbase does not pull it, and nothing else Depends on it.
+  - systemd-sysv
+  - systemd-resolved
+  - udev
+  - dbus
+
+  # --- networking ---
+  - netplan.io
+  - iproute2
+  - isc-dhcp-client
+  - openssh-server
+
+  # --- first boot (the NoCloud seed is written by the boot-firmware step) ---
+  - cloud-init
+
+  # --- time sync; chrony's actual config is the hardened_network_time role ---
+  # systemd-timesyncd is deliberately absent: both it and chrony Provide/Conflict
+  # time-daemon, so apt refuses to install both, and the
+  # hardened_network_time role picks chrony and masks timesyncd anyway.
+  - chrony
+
+  # --- filesystem growth on first boot (the root partition is undersized on purpose) ---
+  - cloud-guest-utils
+  - e2fsprogs
+
+  # --- baseline diagnostics (kept minimal deliberately) ---
+  - ca-certificates
+  - curl
+  - less
+  - vim-tiny
+
+  # --- hardening ---
+  # The hardening VM is offline, so every Ubuntu package the Ansible roles install or expect
+  # has to be here already; a role that needs one that is missing fails with "no package
+  # matching" instead of reaching out. Derived by reading the roles at the pins in
+  # ansible/requirements.yml, with the toggles in ansible/group_vars/hardened_hosts.yml applied.
+  # Re-derive it whenever a pin or a toggle moves. These stay in the shipped image; the
+  # CIS "minimal package set" pass is where to revisit them.
+  #
+  # Ansible's own needs on the target. python3-apt is the apt module's dependency (without
+  # it the module tries to install it); procps provides sysctl, which the CIS role's
+  # handlers call.
+  - python3
+  - python3-apt
+  - procps
+  # Privilege escalation for the build user, and CIS 5.2.1.
+  - sudo
+  # CIS 1.2.1.1 runs `apt-key list`, which shells out to gpg. apt only Recommends gnupg, so
+  # nothing in the dependency closure brings it in.
+  - gnupg
+  # hardened_baseline and hardened_firewall.
+  - nftables
+  - auditd
+  - audispd-plugins
+  - apparmor
+  - apparmor-utils
+  - rsyslog
+  # CIS prelim (acl, cron, logrotate), 5.3.1.x (libpam-pwquality) and 6.1.2.x (journal-remote).
+  # libpam-runtime and libpam-modules are already present as essentials.
+  - acl
+  - cron
+  - logrotate
+  - libpam-pwquality
+  - systemd-journal-remote
+  # CIS 6.3.1-6.3.3 (IMAGE-062-aide-enabled). The CIS role installs both, so they must already be here.
+  - aide
+  - aide-common
+  # Hard dependency of the tailscale package; unrelated to the firewall backend, which is nftables.
+  - iptables
+
+  # --- updates on the device (PROVISION-025-delayed-security-updates); configured by hardened_baseline ---
+  - unattended-upgrades
+  # Deliberately absent: systemd-timesyncd (Conflicts: time-daemon, same as chrony), ufw and
+  # iptables-persistent (the firewall is nftables).

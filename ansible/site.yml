@@ -1,0 +1,8 @@
+---
+# Spike hardening play: only the public CIS role. The product's own roles are not copied.
+- name: Harden the VM
+  hosts: hardened_hosts
+  become: true
+  gather_facts: true
+  roles:
+    - role: ansible-lockdown.UBUNTU24-CIS

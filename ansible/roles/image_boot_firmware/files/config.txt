@@ -1,0 +1,18 @@
+[all]
+arm_64bit=1
+kernel=vmlinuz
+cmdline=cmdline.txt
+initramfs initrd.img followkernel
+
+# Serial console: the only out-of-band recovery path on a headless unit.
+enable_uart=1
+
+# Headless: no camera, no display, no audio. The stock Ubuntu config.txt
+# enables dtparam=audio, camera_auto_detect, display_auto_detect and the vc4-kms-v3d
+# overlay; all are omitted deliberately. Re-add them only with a reason.
+
+[pi4]
+max_framebuffers=2
+arm_boost=1
+
+[all]

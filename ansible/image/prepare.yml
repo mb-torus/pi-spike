@@ -1,0 +1,25 @@
+---
+# Packer build "prepare": everything that has to exist before the hardening VM can boot.
+#   1. the base rootfs (mmdebstrap, pinned to the snapshot)
+#   2. the VM's disk: a copy of that rootfs plus the build user, offline apt, modules
+# Run on the build host, as root, by packer/image.pkr.hcl; not meant to be run by hand.
+- name: Build the base rootfs and the hardening VM's disk
+  hosts: all
+  gather_facts: false
+  become: false
+  pre_tasks:
+    - name: Require root
+      ansible.builtin.command: id -u
+      register: image_uid
+      changed_when: false
+    - name: Stop unless root
+      ansible.builtin.assert:
+        that: image_uid.stdout == '0'
+        fail_msg: >-
+          The build needs root (chroot, loop devices, mounts, mke2fs -d). Run Packer with sudo,
+          keeping PATH: sudo env "PATH=$PATH" packer build ...
+  roles:
+    - role: image_base_rootfs
+      tags: [base]
+    - role: image_vm_disk
+      tags: [vm_disk]

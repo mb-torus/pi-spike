@@ -1,0 +1,41 @@
+---
+# Checks the x64 boot payload is complete (boot_method: grub-efi). Included by main.yml.
+# Assert the real set, as the Pi's check does: an empty or half-copied ESP exits 0 and never boots.
+- name: Look at the boot payload
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ image_boot_firmware_fw_dir }}/EFI/BOOT/BOOTX64.EFI"
+    - "{{ image_boot_firmware_fw_dir }}/EFI/BOOT/grubx64.efi"
+    - "{{ image_boot_firmware_fw_dir }}/EFI/BOOT/mmx64.efi"
+    - "{{ image_boot_firmware_fw_dir }}/EFI/BOOT/grub.cfg"
+    - "{{ image_boot_firmware_fw_dir }}/EFI/ubuntu/shimx64.efi"
+    - "{{ image_boot_firmware_fw_dir }}/EFI/ubuntu/grubx64.efi"
+    - "{{ image_boot_firmware_fw_dir }}/EFI/ubuntu/grub.cfg"
+    - "{{ image_boot_firmware_fw_dir }}/meta-data"
+    - "{{ image_boot_firmware_fw_dir }}/network-config"
+    - "{{ image_boot_firmware_fw_dir }}/user-data"
+    - "{{ rootfs_dir }}/boot/grub/grub.cfg"
+    - "{{ rootfs_dir }}/boot/vmlinuz-{{ image_boot_firmware_kver }}"
+    - "{{ rootfs_dir }}/boot/initrd.img-{{ image_boot_firmware_kver }}"
+  register: image_boot_firmware_fw_files
+
+- name: Stop if the boot payload is incomplete
+  ansible.builtin.assert:
+    that: item.stat.exists and item.stat.size > 0
+    fail_msg: "the boot payload is incomplete: {{ item.item }} is missing or empty."
+  loop: "{{ image_boot_firmware_fw_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Measure the EFI system partition's contents
+  ansible.builtin.command: "du -sm {{ image_boot_firmware_fw_dir }}"
+  register: image_boot_firmware_fw_du
+  changed_when: false
+
+- name: Stop if the payload will not fit the EFI system partition
+  ansible.builtin.assert:
+    that: (image_boot_firmware_fw_du.stdout.split()[0] | int) < boot_part_size_mb - 32
+    fail_msg: >-
+      The ESP payload ({{ image_boot_firmware_fw_du.stdout.split()[0] }} MB) will not fit boot_part_size_mb={{ boot_part_size_mb }}.
+    success_msg: "Boot payload assembled: {{ image_boot_firmware_fw_du.stdout.split()[0] }} MB on the ESP (partition is {{ boot_part_size_mb }} MB)"

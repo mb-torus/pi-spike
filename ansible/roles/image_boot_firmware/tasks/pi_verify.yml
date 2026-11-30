@@ -1,0 +1,48 @@
+---
+# Checks the Pi boot payload is complete (boot_method: pi). Included by main.yml.
+# Deliberately not "is the directory non-empty": an earlier build passed that check with a
+# two-file directory that could never have booted. Assert the real set.
+- name: Look at the boot payload
+  ansible.builtin.stat:
+    path: "{{ image_boot_firmware_fw_dir }}/{{ item }}"
+  loop:
+    - vmlinuz
+    - initrd.img
+    - config.txt
+    - cmdline.txt
+    - meta-data
+    - network-config
+    - user-data
+    - "{{ pi_dtb }}"
+  register: image_boot_firmware_fw_files
+
+- name: Look at the overlays directory
+  ansible.builtin.stat:
+    path: "{{ image_boot_firmware_fw_dir }}/overlays"
+  register: image_boot_firmware_fw_overlays
+
+- name: Stop if the boot payload is incomplete
+  ansible.builtin.assert:
+    that: item.stat.exists and item.stat.size > 0
+    fail_msg: "/boot/firmware is incomplete: {{ item.item }} is missing or empty."
+  loop: "{{ image_boot_firmware_fw_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Stop if there are no overlays
+  ansible.builtin.assert:
+    that: image_boot_firmware_fw_overlays.stat.isdir
+    fail_msg: "/boot/firmware is incomplete: overlays/ is missing."
+
+- name: Measure the boot payload
+  ansible.builtin.command: "du -sm {{ image_boot_firmware_fw_dir }}"
+  register: image_boot_firmware_fw_du
+  changed_when: false
+
+- name: Stop if the payload will not fit the boot partition
+  ansible.builtin.assert:
+    that: (image_boot_firmware_fw_du.stdout.split()[0] | int) < boot_part_size_mb - 32
+    fail_msg: >-
+      /boot/firmware ({{ image_boot_firmware_fw_du.stdout.split()[0] }} MB) will not fit boot_part_size_mb={{ boot_part_size_mb }}.
+      Raise it in config/build.yml or trim the blobs.
+    success_msg: "Boot payload assembled: {{ image_boot_firmware_fw_du.stdout.split()[0] }} MB in /boot/firmware (partition is {{ boot_part_size_mb }} MB)"

@@ -1,0 +1,67 @@
+---
+# Produces what ships, named per BUILD-041-artifact-naming: the compressed image, its SBOM
+# (BUILD-021-sbom-per-release) and a checksum file over both. Artifacts are not signed
+# (BUILD-022-no-artifact-signing).
+
+- name: Check the host has what this step needs
+  ansible.builtin.command: "which {{ item }}"
+  loop: [syft, zstd]
+  changed_when: false
+
+- name: Look at the image and the rootfs
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ img_path }}"
+    - "{{ rootfs_dir }}/etc"
+  register: image_release_inputs
+
+- name: Stop if the image or the rootfs is missing
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "{{ item.item }} not found. The earlier steps have to run first."
+  loop: "{{ image_release_inputs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Work out the artifact names
+  ansible.builtin.set_fact:
+    image_release_sbom: "{{ out_dir }}/{{ artifact_base }}.sbom.json"
+    image_release_zst: "{{ img_path }}.zst"
+    image_release_sums: "{{ out_dir }}/{{ artifact_base }}.SHA256SUMS"
+
+- name: Generate the SBOM
+  ansible.builtin.command: "syft scan dir:{{ rootfs_dir }} -o cyclonedx-json={{ image_release_sbom }}"
+  changed_when: true
+
+# The image is mostly empty space, and the compressed file is what is uploaded and downloaded.
+- name: Compress the image
+  ansible.builtin.command: "zstd -T0 -19 --rm -f {{ img_path }} -o {{ image_release_zst }}"
+  changed_when: true
+
+- name: Checksum what ships
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+    get_checksum: true
+  loop:
+    - "{{ image_release_zst }}"
+    - "{{ image_release_sbom }}"
+  register: image_release_stats
+
+- name: Write the checksum file
+  ansible.builtin.copy:
+    dest: "{{ image_release_sums }}"
+    content: |
+      {% for r in image_release_stats.results %}
+      {{ r.stat.checksum }}  {{ r.item | basename }}
+      {% endfor %}
+    mode: "0644"
+
+- name: Report the artifacts
+  ansible.builtin.debug:
+    msg:
+      - "Image:    {{ image_release_zst }}"
+      - "SHA256:   {{ image_release_stats.results[0].stat.checksum }}"
+      - "Size:     {{ (image_release_stats.results[0].stat.size / 1048576) | round(1) }} MiB"
+      - "SBOM:     {{ image_release_sbom }}"

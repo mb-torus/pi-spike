@@ -1,0 +1,7 @@
+# Build VM only. The VM's NIC is virtio, named en*, not eth0. Matching en* keeps this clear
+# of the eth0-specific file the network_time role installs. Removed by the seal.
+[Match]
+Name=en*
+
+[Network]
+DHCP=ipv4

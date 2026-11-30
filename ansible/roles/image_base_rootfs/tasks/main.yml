@@ -1,0 +1,91 @@
+---
+# Builds the base rootfs with mmdebstrap (IMAGE-003-base-from-mmdebstrap): Ubuntu from the pinned
+# snapshot, plus Tailscale at its pinned version from Tailscale's own repository
+# (IMAGE-051-tailscale-apt-repo).
+#
+# Requires root on Ubuntu 24.04. mmdebstrap's unprivileged (unshare) mode depends on
+# unprivileged user namespaces, which Noble restricts by default via AppArmor
+# (kernel.apparmor_restrict_unprivileged_userns=1), so Packer runs as root.
+
+- name: Check the pin and the package list
+  ansible.builtin.assert:
+    that:
+      - snapshot_id is match('^[0-9]{8}T[0-9]{6}Z$')
+      - base_packages | length > 0
+    fail_msg: "snapshot_id in config/build.yml is not a YYYYMMDDTHHMMSSZ timestamp."
+
+- name: Look for the Ubuntu archive keyring
+  ansible.builtin.stat:
+    path: "{{ keyring }}"
+  register: image_base_rootfs_keyring
+
+- name: Stop if the keyring is missing
+  ansible.builtin.assert:
+    that: image_base_rootfs_keyring.stat.exists
+    fail_msg: "{{ keyring }} not found. Install 'ubuntu-keyring' on the build host."
+
+- name: Check mmdebstrap is installed
+  ansible.builtin.command: which mmdebstrap
+  changed_when: false
+
+# mmdebstrap requires an empty target; refuse rather than half-overwrite a stale tree.
+- name: Look for an existing base rootfs
+  ansible.builtin.find:
+    paths: "{{ base_rootfs_dir }}"
+    file_type: any
+  register: image_base_rootfs_existing
+
+- name: Stop if the base rootfs already exists
+  ansible.builtin.assert:
+    that: image_base_rootfs_existing.matched == 0
+    fail_msg: "{{ base_rootfs_dir }} is not empty. Remove it first: sudo rm -rf {{ base_rootfs_dir }}"
+
+- name: Create the work directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ base_rootfs_dir }}"
+    - "{{ out_dir }}"
+
+# apt reads the signed-by path on the build host while mmdebstrap runs. A copy in work_dir keeps
+# the repository's own path out of the source line.
+- name: Stage Tailscale's archive keyring for the bootstrap
+  ansible.builtin.copy:
+    src: "{{ tailscale_keyring_src }}"
+    dest: "{{ work_dir }}/tailscale-archive-keyring.gpg"
+    mode: "0644"
+
+- name: Build the root filesystem
+  ansible.builtin.command:
+    argv: "{{ image_base_rootfs_argv }}"
+  changed_when: true
+  vars:
+    # One source line per pocket, then Tailscale's. No apt "[snapshot=]" option: the pin lives in
+    # the URL (see config/build.yml).
+    image_base_rootfs_ubuntu: >-
+      {{ pockets | map('regex_replace', '^(.*)$',
+         'deb [signed-by=' ~ keyring ~ '] ' ~ mirror_base_url ~ ' \1 ' ~ components) | list }}
+    image_base_rootfs_tailscale: >-
+      deb [signed-by={{ work_dir }}/tailscale-archive-keyring.gpg] {{ tailscale_repo_url }} {{ suite }} main
+    image_base_rootfs_argv: >-
+      {{ ['mmdebstrap',
+          '--architecture=' ~ arch,
+          '--variant=minbase',
+          '--include=' ~ ((base_packages + platform_packages + ['tailscale=' ~ tailscale_version]) | join(',')),
+          '--keyring=' ~ keyring,
+          '--dpkgopt=path-exclude=/usr/share/doc/*',
+          '--dpkgopt=path-exclude=/usr/share/man/*',
+          suite,
+          base_rootfs_dir] + image_base_rootfs_ubuntu + [image_base_rootfs_tailscale] }}
+
+# The image keeps Tailscale's repository for in-place updates (hardened_baseline writes the
+# source), so it needs the keyring at the path that source names.
+- name: Install Tailscale's archive keyring in the rootfs
+  ansible.builtin.copy:
+    src: "{{ tailscale_keyring_src }}"
+    dest: "{{ base_rootfs_dir }}{{ tailscale_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"

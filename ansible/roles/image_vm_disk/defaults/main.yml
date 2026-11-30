@@ -1,0 +1,58 @@
+---
+# Layout under harden_dir (which Packer owns and passes in). Packer opens disk.qcow2,
+# kernel/Image (kernel/vmlinuz on x64) and build_key itself, so these names are fixed in packer/image.pkr.hcl too.
+#
+# The disk is qcow2 and not raw because Packer copies it into its output directory without
+# preserving holes: a 12 GiB sparse raw file becomes 12 GiB on disk, which a hosted runner does
+# not have to spare. qcow2 only holds the blocks that are in use. The raw file is a temporary
+# that mke2fs can populate, and is removed once converted.
+image_vm_disk_tree: "{{ harden_dir }}/tree"
+image_vm_disk_raw: "{{ harden_dir }}/disk.raw"
+image_vm_disk_file: "{{ harden_dir }}/disk.qcow2"
+image_vm_disk_kernel_dir: "{{ harden_dir }}/kernel"
+image_vm_disk_key: "{{ harden_dir }}/build_key"
+image_vm_disk_apt_state: "{{ harden_dir }}/apt-state"
+
+# The build user the VM is reached as. The uid is fixed so the account is recognisable; the
+# name must match ansible_user in inventory/build-vm.ini and the line in the sudoers file,
+# which ubtu24cis_sudoers_exclude_nopasswd_list matches on.
+image_vm_disk_user: packer
+image_vm_disk_uid: 1100
+
+# apt, with a private state, for fetching the VM's kernel from the pinned snapshot: nothing
+# about the build host's own apt configuration leaks in, and apt verifies the archive's
+# signatures.
+image_vm_disk_apt_opts:
+  - "-o"
+  - "Dir::Etc::sourcelist={{ image_vm_disk_apt_state }}/sources.list"
+  - "-o"
+  - "Dir::Etc::sourceparts=/dev/null"
+  - "-o"
+  - "Dir::State::lists={{ image_vm_disk_apt_state }}/lists"
+  - "-o"
+  - "Dir::State::status={{ image_vm_disk_apt_state }}/status"
+  - "-o"
+  - "Dir::Cache={{ image_vm_disk_apt_state }}/cache"
+  - "-o"
+  - "APT::Architecture={{ arch }}"
+  - "-o"
+  - "APT::Architectures={{ arch }}"
+  - "-o"
+  - "APT::Sandbox::User=root"
+  - "-o"
+  - "Debug::NoLocking=true"
+
+image_vm_disk_host_tools:
+  - "qemu-system-{{ 'aarch64' if arch == 'arm64' else 'x86_64' }}"
+  - qemu-img
+  - mke2fs
+  - apt-get
+  - dpkg-deb
+  - depmod
+  - rsync
+  - ssh-keygen
+  - gzip
+  - od
+  - systemctl
+  - chroot
+  - du

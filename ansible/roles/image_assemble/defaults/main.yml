@@ -1,0 +1,21 @@
+---
+# What the written image must contain, whatever the platform, and what each boot method adds
+# (paths under the mounted image; image_assemble_fw and image_assemble_root are set in tasks).
+image_assemble_expected:
+  - "{{ image_assemble_root }}/etc/fstab"
+  - "{{ image_assemble_root }}/usr/sbin/init"
+  - "{{ image_assemble_root }}/usr/bin/apt"
+  - "{{ image_assemble_root }}/usr/lib/systemd/systemd"
+
+image_assemble_expected_by_method:
+  pi:
+    - "{{ image_assemble_fw }}/vmlinuz"
+    - "{{ image_assemble_fw }}/initrd.img"
+    - "{{ image_assemble_fw }}/config.txt"
+    - "{{ image_assemble_fw }}/cmdline.txt"
+    - "{{ image_assemble_fw }}/{{ pi_dtb }}"
+  grub-efi:
+    - "{{ image_assemble_fw }}/EFI/BOOT/BOOTX64.EFI"
+    - "{{ image_assemble_fw }}/EFI/BOOT/grubx64.efi"
+    - "{{ image_assemble_fw }}/EFI/BOOT/grub.cfg"
+    - "{{ image_assemble_root }}/boot/grub/grub.cfg"

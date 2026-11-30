@@ -1,0 +1,127 @@
+---
+# Post-processes the sealed rootfs:
+#   1. assembles the boot payload, which is the platform's (boot_method in config/platforms:
+#      pi.yml for the Raspberry Pi 5, grub_efi.yml for x64 UEFI)
+#   2. enables networking units
+#   3. clears machine-specific identifiers that must not be shared across clones
+#   4. verifies the boot payload is actually complete
+#
+# Hardening does not need the boot payload, so this runs after the seal.
+
+- name: Look at the sealed rootfs
+  ansible.builtin.stat:
+    path: "{{ rootfs_dir }}/etc"
+  register: image_boot_firmware_fw_etc
+
+- name: Stop if there is no sealed rootfs
+  ansible.builtin.assert:
+    that: image_boot_firmware_fw_etc.stat.exists
+    fail_msg: "{{ rootfs_dir }} doesn't look like a sealed rootfs. The seal step has to run first."
+
+- name: Assemble the boot payload
+  block:
+    # flash-kernel and apt, below, run in a chroot and want the usual pseudo-filesystems.
+    - name: Bind the pseudo-filesystems into the tree
+      ansible.posix.mount:
+        path: "{{ rootfs_dir }}/{{ item }}"
+        src: "/{{ item }}"
+        fstype: none
+        opts: bind
+        state: ephemeral
+      loop: "{{ image_boot_firmware_chroot_binds }}"
+
+    # --- 1. The boot payload: Pi firmware, or the EFI system partition and GRUB. ---------
+    - name: Assemble the boot payload for this platform
+      ansible.builtin.include_tasks: "{{ boot_method | replace('-', '_') }}.yml"
+
+    # 1f. /etc/fstab. The hardened rootfs still has mmdebstrap's "UNCONFIGURED FSTAB FOR BASE
+    # SYSTEM". / would still mount via root= on the kernel cmdline, but /boot/firmware would
+    # never be mounted - so a later kernel update would write into the root filesystem and the
+    # real boot partition would silently go stale. By PARTUUID for the same reason as cmdline.txt.
+    # The file is also the one place the image's tmpfs mounts are defined: /tmp and /dev/shm,
+    # nodev, nosuid and noexec (CIS 1.1.2.1.x and 1.1.2.2.x, which are off in
+    # group_vars/hardened_hosts.yml for that reason). The file is written whole, so anything the
+    # hardening VM put in its own fstab is gone by here; the mounts must be listed in the template.
+    - name: Write /etc/fstab
+      ansible.builtin.template:
+        src: fstab.j2
+        dest: "{{ rootfs_dir }}/etc/fstab"
+        mode: "0644"
+
+    # 1g. cloud-init NoCloud seed. cloud-init is enabled in the image but, without a datasource,
+    # falls through to DataSourceNone and configures nothing - so the unit boots with no network
+    # at all. Ubuntu's Pi images point NoCloud at the boot partition BY FILESYSTEM LABEL, via
+    # /etc/cloud/cloud.cfg.d/99-fake-cloud.cfg. That file does NOT ship in the cloud-init
+    # package - Ubuntu's image tooling writes it - so we must write our own, or NoCloud looks
+    # for a filesystem labelled "cidata", never finds our "system-boot" partition, and silently
+    # ignores everything here.     #
+    # The seed carries no credentials: no passwords, keys, tokens or hostname
+    # (IMAGE-050-no-image-secrets). Its only purpose is to make the image bootable on its own.
+    # fs_label must match the label the assemble step gives the boot partition.
+    - name: Create /etc/cloud/cloud.cfg.d
+      ansible.builtin.file:
+        path: "{{ rootfs_dir }}/etc/cloud/cloud.cfg.d"
+        state: directory
+        mode: "0755"
+
+    - name: Point cloud-init's NoCloud datasource at the boot partition
+      ansible.builtin.copy:
+        src: 99-hardened-nocloud.cfg
+        dest: "{{ rootfs_dir }}/etc/cloud/cloud.cfg.d/99-hardened-nocloud.cfg"
+        mode: "0644"
+
+    - name: Write the cloud-init seed
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ image_boot_firmware_fw_dir }}/{{ item }}"
+        mode: "0644"
+      loop:
+        - meta-data
+        - network-config
+        - user-data
+
+    # --- 2b. Networking units. ----------------------------------------------------
+    # ssh is NOT enabled here: Ubuntu 24.04 uses socket activation and ssh.socket is already
+    # enabled by the package preset (ssh.service reads "disabled" on a stock Ubuntu Pi too - that
+    # is normal, not a fault). systemd-networkd is enabled explicitly so the unit still brings up
+    # eth0 if cloud-init fails for any reason; netplan would otherwise only enable it at runtime.
+    - name: Enable systemd-networkd
+      ansible.builtin.command: "systemctl --quiet --root={{ rootfs_dir }} enable systemd-networkd.service"
+      changed_when: true
+
+    # --- 3. Clear per-unit identifiers so clones don't share them. ----------------
+    - name: Empty /etc/machine-id
+      ansible.builtin.copy:
+        dest: "{{ rootfs_dir }}/etc/machine-id"
+        content: ""
+        force: true
+        mode: "0644"
+
+    - name: Find SSH host keys
+      ansible.builtin.find:
+        paths: "{{ rootfs_dir }}/etc/ssh"
+        patterns: "ssh_host_*_key,ssh_host_*_key.pub"
+      register: image_boot_firmware_host_keys
+
+    - name: Remove SSH host keys
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ image_boot_firmware_host_keys.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    # The seed is inert without its datasource wiring - assert both, not just the files.
+    - name: Check the NoCloud wiring
+      ansible.builtin.command: "grep -q 'fs_label: system-boot' {{ rootfs_dir }}/etc/cloud/cloud.cfg.d/99-hardened-nocloud.cfg"
+      changed_when: false
+
+    # --- 4. Verify the boot payload is actually complete. -------------------------
+    - name: Check the boot payload for this platform
+      ansible.builtin.include_tasks: "{{ boot_method | replace('-', '_') }}_verify.yml"
+
+  always:
+    - name: Unbind the pseudo-filesystems, last first
+      ansible.builtin.shell: "mountpoint -q {{ rootfs_dir }}/{{ item }} && umount -l {{ rootfs_dir }}/{{ item }} || true"
+      loop: "{{ image_boot_firmware_chroot_binds | reverse | list }}"
+      changed_when: false

@@ -1,0 +1,11 @@
+---
+# Where the boot partition is mounted: /boot/firmware on the Pi, /boot/efi on x64 (boot_mount).
+image_boot_firmware_fw_dir: "{{ rootfs_dir }}{{ boot_mount }}"
+
+# Bound into the tree while flash-kernel and apt run in the chroot, in this order; unmounted in
+# the reverse order.
+image_boot_firmware_chroot_binds:
+  - dev
+  - dev/pts
+  - proc
+  - sys

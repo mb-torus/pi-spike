@@ -1,0 +1,288 @@
+---
+# Partitions a blank .img file (FAT32 boot + ext4 root) and copies the rootfs into it. The
+# partition table depends on boot_method (config/platforms): an MBR table with PARTUUIDs the
+# boot-firmware step already wrote for the Pi, a GPT with an EFI system partition for x64, whose
+# filesystems get the UUIDs the boot payload already names.
+
+- name: Check the host has what this step needs
+  ansible.builtin.command: "which {{ item }}"
+  loop: [parted, mkfs.vfat, mkfs.ext4, losetup, rsync, sfdisk, blkid, sync]
+  changed_when: false
+
+- name: Look at the boot payload
+  ansible.builtin.stat:
+    path: "{{ rootfs_dir }}{{ boot_mount }}/{{ boot_marker }}"
+  register: image_assemble_cfg
+
+- name: Stop if the boot payload is missing
+  ansible.builtin.assert:
+    that: image_assemble_cfg.stat.exists and image_assemble_cfg.stat.size > 0
+    fail_msg: "{{ rootfs_dir }}{{ boot_mount }} looks unassembled. The boot-firmware step has to run first."
+
+- name: Work out the mount points and the image size
+  ansible.builtin.set_fact:
+    image_assemble_root: "{{ mnt_dir }}/root"
+    image_assemble_fw: "{{ mnt_dir }}/root{{ boot_mount }}"
+    # +8MB alignment slack
+    image_assemble_total_mb: "{{ (boot_part_size_mb | int) + (root_part_size_mb | int) + 8 }}"
+
+- name: Create the output and mount directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ out_dir }}"
+    - "{{ mnt_dir }}"
+
+- name: Remove any earlier image
+  ansible.builtin.file:
+    path: "{{ img_path }}"
+    state: absent
+
+- name: Create the blank image file
+  community.general.filesize:
+    path: "{{ img_path }}"
+    size: "{{ image_assemble_total_mb }}MiB"
+    sparse: true
+
+- name: Partition it (MBR)
+  when: boot_method == 'pi'
+  ansible.builtin.command:
+    argv:
+      - parted
+      - --script
+      - "{{ img_path }}"
+      - mklabel
+      - msdos
+      - mkpart
+      - primary
+      - fat32
+      - 1MiB
+      - "{{ (boot_part_size_mb | int) + 1 }}MiB"
+      - mkpart
+      - primary
+      - ext4
+      - "{{ (boot_part_size_mb | int) + 1 }}MiB"
+      - 100%
+      - set
+      - "1"
+      - boot
+      - "on"
+  changed_when: true
+
+- name: Partition it (GPT with an EFI system partition)
+  when: boot_method == 'grub-efi'
+  ansible.builtin.command:
+    argv:
+      - parted
+      - --script
+      - "{{ img_path }}"
+      - mklabel
+      - gpt
+      - mkpart
+      - ESP
+      - fat32
+      - 1MiB
+      - "{{ (boot_part_size_mb | int) + 1 }}MiB"
+      - set
+      - "1"
+      - esp
+      - "on"
+      - mkpart
+      - root
+      - ext4
+      - "{{ (boot_part_size_mb | int) + 1 }}MiB"
+      - 100%
+  changed_when: true
+
+# Fix the MBR disk identifier so the PARTUUIDs are the constants the boot-firmware step already
+# baked into cmdline.txt and /etc/fstab. Done before losetup so the loop device picks it up.
+- name: Fix the disk identifier
+  when: boot_method == 'pi'
+  ansible.builtin.command: "sfdisk --disk-id {{ img_path }} {{ disk_id }}"
+  changed_when: true
+
+- name: Attach the image to a loop device
+  ansible.builtin.command: "losetup --show -fP {{ img_path }}"
+  register: image_assemble_loop
+  changed_when: true
+
+- name: Fill the image
+  block:
+    # Lowercase label matches Ubuntu's own Pi images. mkfs.fat warns that lowercase FAT labels
+    # "might not work properly on some systems"; the Pi firmware reads them, and Ubuntu's own Pi
+    # images use the same label. The label must match
+    # fs_label in the cloud-init datasource config written by the boot-firmware step.
+    - name: Make the boot filesystem
+      ansible.builtin.command: "mkfs.vfat -F32 -n system-boot {{ ('-i ' ~ esp_vol_id ~ ' ') if esp_vol_id is defined else '' }}{{ image_assemble_loop.stdout }}p1"
+      changed_when: true
+
+    # A platform that finds root by filesystem UUID (root_fs_uuid) gets that UUID here.
+    - name: Make the root filesystem
+      ansible.builtin.command: "mkfs.ext4 -q -L writable {{ ('-U ' ~ root_fs_uuid ~ ' ') if root_fs_uuid is defined else '' }}{{ image_assemble_loop.stdout }}p2"
+      changed_when: true
+
+    - name: Mount the root partition
+      ansible.posix.mount:
+        path: "{{ image_assemble_root }}"
+        src: "{{ image_assemble_loop.stdout }}p2"
+        fstype: ext4
+        state: ephemeral
+
+    - name: Create the boot mount point
+      ansible.builtin.file:
+        path: "{{ image_assemble_fw }}"
+        state: directory
+        mode: "0755"
+
+    - name: Mount the boot partition
+      ansible.posix.mount:
+        path: "{{ image_assemble_fw }}"
+        src: "{{ image_assemble_loop.stdout }}p1"
+        fstype: vfat
+        state: ephemeral
+
+    # Two passes: FAT32 can't hold xattrs/ACLs/hardlinks/ownership, so /boot/firmware gets a
+    # plain copy (/boot/firmware or /boot/efi, whichever boot_mount is); everything else gets the full attribute-preserving rsync.
+    - name: Copy the rootfs into the image
+      ansible.posix.synchronize:
+        src: "{{ rootfs_dir }}/"
+        dest: "{{ image_assemble_root }}/"
+        archive: true
+        rsync_opts:
+          - "-H"
+          - "-A"
+          - "-X"
+          - "--exclude={{ boot_mount }}/***"
+
+    - name: Copy the boot payload onto the FAT partition
+      ansible.posix.synchronize:
+        src: "{{ rootfs_dir }}{{ boot_mount }}/"
+        dest: "{{ image_assemble_fw }}/"
+        archive: false
+        recursive: true
+        links: true
+        times: true
+
+    # The AIDE baseline (IMAGE-062-aide-enabled). It has to be made here, on the finished
+    # filesystem: AIDE records inode numbers, and the rsync above gave every file a new one. The
+    # VM's database is stale for that reason, and for what the seal and boot-firmware steps
+    # changed since. The chroot is the host's own architecture on every leg (native runners).
+    # `aide --init` is run directly, not through aideinit, so its logs go to Ansible's output and
+    # not into /var/log of the image.
+    - name: Build the AIDE baseline on the image
+      ansible.builtin.command: "chroot {{ image_assemble_root }} {{ item }}"
+      loop:
+        - aide --config /etc/aide/aide.conf --init
+        - mv -f /var/lib/aide/aide.db.new /var/lib/aide/aide.db
+      changed_when: true
+
+    # A baseline taken a moment ago has to match. This catches a database that lists its own
+    # files, or a path the check cannot read, here instead of as a report on every device.
+    # Exit code 0 means no differences.
+    - name: Check the image against its AIDE baseline
+      ansible.builtin.command: "chroot {{ image_assemble_root }} aide --config /etc/aide/aide.conf --check"
+      register: image_assemble_aide_check
+      changed_when: false
+      failed_when: image_assemble_aide_check.rc != 0
+
+    - name: Flush to the image
+      ansible.builtin.command: sync
+      changed_when: false
+
+    # --- verify the written image, while it is still mounted ---
+    - name: Look at what was written
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ image_assemble_expected + image_assemble_expected_by_method[boot_method] }}"
+      register: image_assemble_written
+
+    - name: Stop if the image is missing expected paths
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: "image is missing expected path: {{ item.item }}"
+      loop: "{{ image_assemble_written.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Check the root entry in /etc/fstab
+      ansible.builtin.command: "grep -q '^{{ root_fstab_id }}' {{ image_assemble_root }}/etc/fstab"
+      changed_when: false
+
+    # The tmpfs mounts must carry all three restrictions: a missing option would not stop the
+    # unit booting, so nothing else would notice.
+    - name: Check the restricted tmpfs mounts in /etc/fstab
+      ansible.builtin.command:
+        argv:
+          - awk
+          - -v
+          - "mp={{ item }}"
+          - '$1 == "tmpfs" && $2 == mp { n = split($4, o, ","); for (i = 1; i <= n; i++) seen[o[i]] = 1 } END { exit !(seen["nodev"] && seen["nosuid"] && seen["noexec"]) }'
+          - "{{ image_assemble_root }}/etc/fstab"
+      loop:
+        - /tmp
+        - /dev/shm
+      changed_when: false
+
+    # The identifiers the unit will actually boot by. A mismatch here is the difference between a
+    # login prompt and an initramfs prompt, so check it while it is cheap.
+    - name: Read the partitions' PARTUUIDs
+      when: boot_method == 'pi'
+      ansible.builtin.command: "blkid -s PARTUUID -o value {{ image_assemble_loop.stdout }}{{ item }}"
+      loop: [p1, p2]
+      register: image_assemble_partuuids
+      changed_when: false
+
+    - name: Stop if a PARTUUID is not the constant the boot depends on
+      when: boot_method == 'pi'
+      ansible.builtin.assert:
+        that: image_assemble_partuuids.results[idx].stdout == expected
+        fail_msg: "p{{ idx + 1 }} PARTUUID is '{{ image_assemble_partuuids.results[idx].stdout }}', expected '{{ expected }}'"
+      loop: ["{{ boot_partuuid }}", "{{ root_partuuid }}"]
+      loop_control:
+        index_var: idx
+        loop_var: expected
+
+    # The same check for a platform that boots by filesystem UUID.
+    - name: Read the root filesystem's UUID
+      when: boot_method == 'grub-efi'
+      ansible.builtin.command: "blkid -s UUID -o value {{ image_assemble_loop.stdout }}p2"
+      register: image_assemble_root_uuid
+      changed_when: false
+
+    - name: Stop if the root UUID is not the constant the boot depends on
+      when: boot_method == 'grub-efi'
+      ansible.builtin.assert:
+        that: image_assemble_root_uuid.stdout == root_fs_uuid
+        fail_msg: "p2 UUID is '{{ image_assemble_root_uuid.stdout }}', expected '{{ root_fs_uuid }}'"
+
+    - name: Show partition usage
+      ansible.builtin.command: "df -h {{ image_assemble_fw }} {{ image_assemble_root }}"
+      register: image_assemble_df
+      changed_when: false
+
+    - name: Report partition usage
+      ansible.builtin.debug:
+        var: image_assemble_df.stdout_lines
+  always:
+    # Inner to outer: the boot partition is mounted inside the root partition.
+    - name: Unmount the partitions
+      ansible.posix.mount:
+        path: "{{ item }}"
+        state: unmounted
+      loop:
+        - "{{ image_assemble_fw }}"
+        - "{{ image_assemble_root }}"
+    - name: Detach the loop device
+      ansible.builtin.command: "losetup -d {{ image_assemble_loop.stdout }}"
+      changed_when: true
+
+- name: Report the image
+  ansible.builtin.command: "ls -lh {{ img_path }}"
+  register: image_assemble_ls
+  changed_when: false
+
+- name: Image assembled
+  ansible.builtin.debug:
+    msg: "{{ image_assemble_ls.stdout }}"

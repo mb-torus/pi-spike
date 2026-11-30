@@ -1,0 +1,47 @@
+---
+# Packer's output (qcow2, see image_vm_disk), and the raw copy it is converted to so it can be
+# loop-mounted. Each is deleted as soon as the next exists, to keep the runner's disk free.
+image_seal_disk: "{{ harden_dir }}/out/hardened.qcow2"
+image_seal_raw: "{{ harden_dir }}/hardened.raw"
+image_seal_mnt: "{{ harden_dir }}/mnt"
+image_seal_build_user: packer
+
+# Paths the seal deletes from the hardened rootfs, relative to /. Shell-style globs are allowed
+# (they are matched per directory, as the shell would); a path that does not exist is fine.
+# Not here, because they need more than a delete and live in tasks/main.yml: the build user's
+# account entries, log files (directories stay), apt lists, machine-id (emptied, not removed: it
+# is a bind-mount target), and the generic kernel's modules when the image does not use that kernel
+# (the path carries vm_kernel_abi).
+image_seal_remove_paths:
+  # files the prepare step injected into the VM's disk copy
+  - etc/sudoers.d/90-packer-build
+  - etc/apt/apt.conf.d/00hardened-offline-build
+  - etc/systemd/network/05-hardened-build-vm.network
+  - etc/cloud/cloud-init.disabled
+  # build-time scratch
+  - lost+found
+  - root/.ansible
+  - root/.cache
+  - root/.bash_history
+  - home/*
+  - var/cache/apt/*.bin
+  - var/cache/apt/archives/*.deb
+  - var/lib/apt/periodic/*
+  - var/lib/cloud/*
+  - var/lib/ansible
+  - var/lib/systemd/random-seed
+  - var/lib/dhcp/*
+  - var/lib/systemd/timers/*
+  # per-unit identity: the image must not carry any of it
+  - etc/ssh/ssh_host_*
+  - var/lib/tailscale/*
+
+# Directories whose files go but whose directories stay (services expect them), and directories
+# emptied completely.
+image_seal_delete_files_in:
+  - var/log
+  - var/lib/apt/lists
+image_seal_empty_dirs:
+  - var/log/journal   # keeps a directory named after the VM's machine-id otherwise
+  - tmp
+  - var/tmp

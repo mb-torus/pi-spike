@@ -1,0 +1,4 @@
+// Build VM only. apt has no sources, so `apt update` works with no network and every package
+// comes from what the base step installed. Removed by the seal.
+Dir::Etc::SourceList "/dev/null";
+Dir::Etc::SourceParts "/dev/null";
