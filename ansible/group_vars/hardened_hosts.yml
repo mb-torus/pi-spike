@@ -1,0 +1,75 @@
+---
+# ansible-lockdown.UBUNTU24-CIS toggle variables. Exceptions are rule-level toggles in the
+# role's own vars, not a SCAP tailoring file.
+#
+# Every name below was checked against defaults/main/main.yml of the release pinned in
+# requirements.yml. Re-check them when that pin moves: the role renumbers rules between
+# releases. Source: https://github.com/ansible-lockdown/UBUNTU24-CIS
+#
+# This file is the record of CIS Level 2 exceptions that apply to every image
+# (IMAGE-005-cis-exceptions-documented). Each disabled rule has its reason next to it. Exceptions
+# that belong to one platform are in config/platforms/<platform>.yml (the bootloader rules), and
+# the router's are in config/variants/router.yml (IP forwarding).
+#
+# Level 2 Server is both flags true, which is the role's default; stated so it is not an
+# accident.
+ubtu24cis_level_1: true
+ubtu24cis_level_2: true
+
+# The build VM's only way in is the `packer` user, with passwordless sudo. Rule 5.2.4 rewrites
+# NOPASSWD to PASSWD in every sudoers file except for lines starting with a name in this list,
+# which would strip the access Ansible is using mid-run. This replaces the role's default list
+# (ec2-user, vagrant). The seal removes the user and its sudoers file.
+ubtu24cis_sudoers_exclude_nopasswd_list:
+  - packer
+
+# The VM is thrown away. A reboot to apply a change gains nothing and would cost minutes of
+# emulated boot.
+skip_reboot: true
+
+# nftables is the firewall backend, and the ruleset is ours (hardened_firewall). The role's
+# default is ufw, which it would install and enable. "none" skips every firewall control
+# (section 4), which is what the role documents for a firewall managed elsewhere. "nftables" is
+# the other option that installs nothing, but at the pinned release its section 4.3 only prints
+# warnings, and rule 4.3.4 is broken: `failed_when:` with its value commented out sits inside
+# the debug module's arguments, which ansible-core rejects at run time. The firewall is checked
+# by hand with Lynis (BUILD-048-lynis-cis-checks). Known deviations from section 4: the output
+# policy is accept (see the template), Tailscale adds its own rules alongside, and there is no
+# explicit drop of spoofed loopback sources.
+ubtu24cis_firewall_package: none
+
+# AIDE (6.3.1-6.3.3) is on (IMAGE-062-aide-enabled). The package is in config/packages.yml.
+# The role initialises a database in the hardening VM to satisfy 6.3.1, but that database does
+# not ship: the seal removes files and the assemble step copies the rootfs to new inodes, so
+# it would flag nearly everything. roles/image_assemble rebuilds it on the finished root
+# filesystem. The VM's initialisation can be slow under emulation, so its time limit is raised.
+ubtu24cis_config_aide: true
+ubtu24cis_aide_init_async: 3600
+# The daily check (6.3.2) runs from cron. The device has no mail system, so the role's default
+# job would discard the report. This sends it to syslog instead. The job still contains
+# "aide --config /etc/aide/aide.conf --check", which is what the CIS audit looks for.
+ubtu24cis_aide_cron_job: "/usr/bin/aide --config /etc/aide/aide.conf --check 2>&1 | /usr/bin/logger -t aide"
+
+# /tmp (1.1.2.1.x) and /dev/shm (1.1.2.2.x) are mounted by the image's own /etc/fstab, which the
+# platform's boot role writes: tmpfs with nodev, nosuid and noexec, and /tmp capped at
+# tmp_size (config/build.yml). The CIS role cannot be the one to do it. It only adds options to a
+# mount that already exists, so it never creates the /tmp mount, and it records the /dev/shm
+# options in the VM's fstab, which that role replaces with the image's own. The rules are off so
+# they do not warn about, or edit, mounts the image owns. The controls are still met, by fstab.
+# A noexec /tmp and /dev/shm still have to be checked against Tailscale and JumpCloud on a
+# booted unit.
+ubtu24cis_rule_1_1_2_1_1: false
+ubtu24cis_rule_1_1_2_1_2: false
+ubtu24cis_rule_1_1_2_1_3: false
+ubtu24cis_rule_1_1_2_1_4: false
+ubtu24cis_rule_1_1_2_2_1: false
+ubtu24cis_rule_1_1_2_2_2: false
+ubtu24cis_rule_1_1_2_2_3: false
+ubtu24cis_rule_1_1_2_2_4: false
+
+# The mount rules for /home (1.1.2.3.x), /var (1.1.2.4.x), /var/tmp (1.1.2.5.x), /var/log
+# (1.1.2.6.x) and /var/log/audit (1.1.2.7.x) only act on partitions that exist, and warn
+# otherwise. Not decided: whether the base image gets separate partitions for them.
+
+# The role's Goss-based audit companion is not used: compliance is checked by hand with Lynis
+# (BUILD-013-manual-validation), so run_audit stays at the role's default (false).

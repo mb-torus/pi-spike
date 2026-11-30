@@ -1,0 +1,63 @@
+name: kiwi-harden
+# Criterion 4: prepare (KIWI) -> hardening VM with the CIS role -> create (KIWI), amd64.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap ubuntu-keyring gnupg parted dosfstools e2fsprogs \
+            mtools xorriso squashfs-tools qemu-utils kpartx qemu-system-x86 kmod rsync zstd \
+            python3-venv python3-dev gcc libxml2-dev libxslt1-dev libkrb5-dev git
+          sudo python3 -m venv /opt/kiwi
+          sudo /opt/kiwi/bin/pip install --no-cache-dir kiwi==11.1.26
+          sudo ln -s /opt/kiwi/bin/kiwi-ng /usr/local/bin/kiwi-ng
+          sudo python3 -m venv /opt/ansible
+          sudo /opt/ansible/bin/pip install --no-cache-dir -r ansible/requirements.txt
+          sudo ln -s /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-galaxy /usr/local/bin/
+          curl -sSfL -o /tmp/packer.zip https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip
+          echo "af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651  /tmp/packer.zip" | sha256sum -c -
+          sudo unzip -o /tmp/packer.zip packer -d /usr/local/bin
+          ls -l /dev/kvm || true
+          sudo chmod a+rw /dev/kvm 2>/dev/null || true
+
+      - name: kiwi-ng system prepare
+        run: sudo kiwi-ng --profile amd64 system prepare --description kiwi --root work/root 2>&1 | tee prepare.log; exit "${PIPESTATUS[0]}"
+
+      - name: Harden in the VM, seal
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: sudo env "PATH=$PATH" "PACKER_GITHUB_API_TOKEN=$PACKER_GITHUB_API_TOKEN" scripts/harden-amd64.sh 2>&1 | tee harden.log; exit "${PIPESTATUS[0]}"
+
+      - name: kiwi-ng system create from the hardened root
+        run: sudo kiwi-ng --profile amd64 system create --root work/rootfs --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
+
+      - name: List outputs
+        if: always()
+        run: sudo ls -la work/out 2>&1 || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harden-logs
+          path: |
+            *.log
+            work/harden/serial.log
+          if-no-files-found: ignore
+          retention-days: 7

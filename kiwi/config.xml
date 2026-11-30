@@ -62,6 +62,7 @@
     <package name="ca-certificates"/>
   </packages>
 
+  <!-- GENERATED from config/packages.yml by kiwi/gen_packages.py. Do not edit. -->
   <packages type="image">
     <package name="apt"/>
     <package name="systemd"/>
@@ -71,10 +72,36 @@
     <package name="dbus"/>
     <package name="netplan.io"/>
     <package name="iproute2"/>
+    <package name="isc-dhcp-client"/>
     <package name="openssh-server"/>
     <package name="cloud-init"/>
     <package name="chrony"/>
-    <package name="kmod"/>
+    <package name="cloud-guest-utils"/>
+    <package name="e2fsprogs"/>
+    <package name="ca-certificates"/>
+    <package name="curl"/>
+    <package name="less"/>
+    <package name="vim-tiny"/>
+    <package name="python3"/>
+    <package name="python3-apt"/>
+    <package name="procps"/>
+    <package name="sudo"/>
+    <package name="gnupg"/>
+    <package name="nftables"/>
+    <package name="auditd"/>
+    <package name="audispd-plugins"/>
+    <package name="apparmor"/>
+    <package name="apparmor-utils"/>
+    <package name="rsyslog"/>
+    <package name="acl"/>
+    <package name="cron"/>
+    <package name="logrotate"/>
+    <package name="libpam-pwquality"/>
+    <package name="systemd-journal-remote"/>
+    <package name="aide"/>
+    <package name="aide-common"/>
+    <package name="iptables"/>
+    <package name="unattended-upgrades"/>
   </packages>
 
   <packages type="image" profiles="amd64">
