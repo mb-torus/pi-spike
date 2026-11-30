@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Spike description: Ubuntu 24.04 from the pinned snapshot. Profiles pick the architecture. -->
-<image schemaversion="8.0" name="spike-noble">
+<image schemaversion="7.5" name="spike-noble">
   <description type="system">
     <author>spike</author>
     <contact>none@example.invalid</contact>
@@ -72,10 +72,14 @@
     <package name="cloud-init"/>
     <package name="chrony"/>
     <package name="dracut"/>
+    <package name="kiwi-dracut-lib"/>
+    <package name="kiwi-dracut-oem-repart"/>
+    <package name="kiwi-dracut-oem-dump"/>
     <package name="kmod"/>
   </packages>
 
   <packages type="image" profiles="amd64">
+    <package name="kiwi-dracut-live"/>
     <package name="linux-image-generic"/>
     <package name="grub-efi-amd64-signed"/>
     <package name="shim-signed"/>

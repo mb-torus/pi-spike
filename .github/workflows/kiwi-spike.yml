@@ -25,15 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # KIWI and its dracut modules both come from Ubuntu's archive (universe), the same
+      # version (9.25.22), not from PyPI.
       - name: Install KIWI NG and its host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap ubuntu-keyring gnupg parted dosfstools e2fsprogs \
-            mtools xorriso squashfs-tools qemu-utils kpartx python3-venv python3-dev gcc \
-            libxml2-dev libxslt1-dev libkrb5-dev jing
-          sudo python3 -m venv /opt/kiwi
-          sudo /opt/kiwi/bin/pip install --no-cache-dir kiwi==11.1.26
-          sudo ln -s /opt/kiwi/bin/kiwi-ng /usr/local/bin/kiwi-ng
+          sudo apt-get install -y kiwi kiwi-systemdeps debootstrap ubuntu-keyring gnupg \
+            parted dosfstools e2fsprogs mtools xorriso squashfs-tools qemu-utils kpartx
+          apt-cache policy kiwi | head -4
           kiwi-ng --version
 
       - name: Validate the description
