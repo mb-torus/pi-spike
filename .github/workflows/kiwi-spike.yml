@@ -69,7 +69,9 @@ jobs:
 
       - name: List outputs
         if: always()
-        run: sudo ls -la work/out 2>&1 || true
+        run: |
+          sudo ls -la work/out 2>&1 || true
+          for f in work/out/*.raw; do [ -e "$f" ] && sudo sfdisk -d "$f" 2>&1 | tee partitions.log; done || true
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -77,6 +79,7 @@ jobs:
           name: kiwi-${{ matrix.profile }}-${{ matrix.host }}
           path: |
             *.log
+            work/out/*.packages
             packages.txt
             sources.txt
             policy.txt

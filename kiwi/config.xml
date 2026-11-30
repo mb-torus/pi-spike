@@ -33,13 +33,16 @@
   <!-- Pi 5: boots the kernel straight from the firmware partition, no U-Boot, no GRUB.
        KIWI is asked for a plain FAT boot partition and nothing else (the question under test). -->
   <preferences profiles="rpi5">
-    <type image="oem" filesystem="ext4" firmware="custom"
-          initrd_system="none" bootpartition="true" bootfilesystem="fat32">
+    <type image="oem" filesystem="ext4" firmware="custom" rootfs_label="root"
+          initrd_system="none" bootpartition="false">
       <bootloader name="custom"/>
       <oemconfig>
         <oem-resize>false</oem-resize>
       </oemconfig>
       <size unit="M">4096</size>
+      <partitions>
+        <partition name="firmware" size="256" mountpoint="/boot/firmware" filesystem="fat32" label="firmware"/>
+      </partitions>
     </type>
   </preferences>
 
