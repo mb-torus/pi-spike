@@ -16,7 +16,6 @@ jobs:
         # host: which KIWI runs the build. archive = Ubuntu's own kiwi 9.25.22; pypi = 11.1.26.
         # Both use the archive's kiwi-dracut-* modules inside the image.
         include:
-          - {profile: amd64, runner: ubuntu-24.04, host: archive}
           - {profile: amd64, runner: ubuntu-24.04, host: pypi}
           - {profile: rpi5, runner: ubuntu-24.04-arm, host: archive}
           - {profile: rpi5, runner: ubuntu-24.04-arm, host: pypi}
