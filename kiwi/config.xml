@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spike description: Ubuntu 24.04 from the pinned snapshot. Profiles pick the architecture. -->
+<image schemaversion="8.0" name="spike-noble">
+  <description type="system">
+    <author>spike</author>
+    <contact>none@example.invalid</contact>
+    <specification>KIWI NG spike, Ubuntu 24.04 from snapshot.ubuntu.com</specification>
+  </description>
+
+  <profiles>
+    <profile name="amd64" description="amd64 disk and installer ISO" arch="x86_64"/>
+    <profile name="rpi5" description="Raspberry Pi 5 disk" arch="aarch64"/>
+  </profiles>
+
+  <preferences>
+    <version>1.0.0</version>
+    <packagemanager>apt</packagemanager>
+    <locale>en_US</locale>
+    <keytable>us</keytable>
+    <timezone>UTC</timezone>
+    <rpm-check-signatures>false</rpm-check-signatures>
+  </preferences>
+
+  <preferences profiles="amd64">
+    <type image="oem" filesystem="ext4" firmware="uefi"
+          initrd_system="dracut" installiso="true" bootpartition="false">
+      <bootloader name="grub2"/>
+      <oemconfig>
+        <oem-systemsize>4096</oem-systemsize>
+        <oem-unattended>false</oem-unattended>
+      </oemconfig>
+    </type>
+  </preferences>
+
+  <!-- Pi 5: boots the kernel straight from the firmware partition, no U-Boot, no GRUB.
+       KIWI is asked for a plain FAT boot partition and nothing else (the question under test). -->
+  <preferences profiles="rpi5">
+    <type image="oem" filesystem="ext4" firmware="ofw"
+          initrd_system="dracut" bootpartition="true" bootfilesystem="fat32">
+      <bootloader name="custom"/>
+      <oemconfig>
+        <oem-systemsize>4096</oem-systemsize>
+      </oemconfig>
+    </type>
+  </preferences>
+
+  <!-- Same unified tree on both architectures; noble, -updates and -security as the pin. -->
+  <repository type="apt-deb" alias="noble" distribution="noble" components="main universe restricted multiverse" repository_gpgcheck="false">
+    <source path="https://snapshot.ubuntu.com/ubuntu/20260901T000000Z"/>
+  </repository>
+  <repository type="apt-deb" alias="noble-updates" distribution="noble-updates" components="main universe restricted multiverse" repository_gpgcheck="false">
+    <source path="https://snapshot.ubuntu.com/ubuntu/20260901T000000Z"/>
+  </repository>
+  <repository type="apt-deb" alias="noble-security" distribution="noble-security" components="main universe restricted multiverse" repository_gpgcheck="false">
+    <source path="https://snapshot.ubuntu.com/ubuntu/20260901T000000Z"/>
+  </repository>
+
+  <packages type="bootstrap">
+    <package name="ubuntu-keyring"/>
+  </packages>
+
+  <packages type="image">
+    <package name="apt"/>
+    <package name="systemd"/>
+    <package name="systemd-sysv"/>
+    <package name="systemd-resolved"/>
+    <package name="udev"/>
+    <package name="dbus"/>
+    <package name="netplan.io"/>
+    <package name="iproute2"/>
+    <package name="openssh-server"/>
+    <package name="cloud-init"/>
+    <package name="chrony"/>
+    <package name="dracut"/>
+    <package name="kmod"/>
+  </packages>
+
+  <packages type="image" profiles="amd64">
+    <package name="linux-image-generic"/>
+    <package name="grub-efi-amd64-signed"/>
+    <package name="shim-signed"/>
+    <package name="grub2-common"/>
+  </packages>
+
+  <packages type="image" profiles="rpi5">
+    <package name="linux-image-raspi"/>
+    <package name="linux-firmware-raspi"/>
+    <package name="flash-kernel"/>
+    <package name="u-boot-tools"/>
+  </packages>
+</image>
