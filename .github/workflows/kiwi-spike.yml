@@ -17,7 +17,6 @@ jobs:
         # Both use the archive's kiwi-dracut-* modules inside the image.
         include:
           - {profile: amd64, runner: ubuntu-24.04, host: pypi}
-          - {profile: rpi5, runner: ubuntu-24.04-arm, host: archive}
           - {profile: rpi5, runner: ubuntu-24.04-arm, host: pypi}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
