@@ -9,30 +9,40 @@ permissions:
 
 jobs:
   kiwi:
-    name: kiwi (${{ matrix.profile }})
+    name: kiwi (${{ matrix.profile }}, ${{ matrix.host }})
     strategy:
       fail-fast: false
       matrix:
+        # host: which KIWI runs the build. archive = Ubuntu's own kiwi 9.25.22; pypi = 11.1.26.
+        # Both use the archive's kiwi-dracut-* modules inside the image.
         include:
-          - profile: amd64
-            runner: ubuntu-24.04
-          - profile: rpi5
-            runner: ubuntu-24.04-arm
+          - {profile: amd64, runner: ubuntu-24.04, host: archive}
+          - {profile: amd64, runner: ubuntu-24.04, host: pypi}
+          - {profile: rpi5, runner: ubuntu-24.04-arm, host: archive}
+          - {profile: rpi5, runner: ubuntu-24.04-arm, host: pypi}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
       PROFILE: ${{ matrix.profile }}
+      HOST: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v4
 
-      # KIWI and its dracut modules both come from Ubuntu's archive (universe), the same
-      # version (9.25.22), not from PyPI.
+      # archive: KIWI and its dracut modules both come from Ubuntu's archive (universe), the same
+      # version (9.25.22). pypi: KIWI 11.1.26 from PyPI, the modules still from the archive.
       - name: Install KIWI NG and its host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y kiwi kiwi-systemdeps debootstrap ubuntu-keyring gnupg \
-            parted dosfstools e2fsprogs mtools xorriso squashfs-tools qemu-utils kpartx
-          apt-cache policy kiwi | head -4
+          sudo apt-get install -y debootstrap ubuntu-keyring gnupg parted dosfstools e2fsprogs \
+            mtools xorriso squashfs-tools qemu-utils kpartx
+          if [ "$HOST" = archive ]; then
+            sudo apt-get install -y kiwi kiwi-systemdeps
+          else
+            sudo apt-get install -y python3-venv python3-dev gcc libxml2-dev libxslt1-dev libkrb5-dev
+            sudo python3 -m venv /opt/kiwi
+            sudo /opt/kiwi/bin/pip install --no-cache-dir kiwi==11.1.26
+            sudo ln -s /opt/kiwi/bin/kiwi-ng /usr/local/bin/kiwi-ng
+          fi
           kiwi-ng --version
 
       - name: Validate the description
@@ -66,7 +76,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: kiwi-${{ matrix.profile }}
+          name: kiwi-${{ matrix.profile }}-${{ matrix.host }}
           path: |
             *.log
             packages.txt
