@@ -47,12 +47,15 @@ jobs:
           fi
           kiwi-ng --version
 
-      # Test only: the shipped ISO asks the operator for the target drive; the CI copy installs to
-      # the only drive without asking, so QEMU needs no keyboard. The interactive prompt is not
-      # exercised here.
-      - name: Make the installer unattended (CI copy of the description)
+      # Test only. The shipped ISO's menu defaults to "Boot from Hard Disk" and the installer asks
+      # for the target drive. The CI copy defaults to the installer (installboot="install") and
+      # installs to the only drive (oem-unattended), so QEMU needs no keyboard. The menu choice
+      # and the drive prompt are not exercised here.
+      - name: Make the installer start on its own (CI copy of the description)
         if: matrix.profile == 'amd64'
-        run: sed -i 's#<oem-unattended>false#<oem-unattended>true#' kiwi/amd64/config.xml
+        run: |
+          sed -i 's#<oem-unattended>false#<oem-unattended>true#; s#installiso="true"#installiso="true" installboot="install"#' kiwi/amd64/config.xml
+          grep -n 'installboot\|oem-unattended' kiwi/amd64/config.xml
 
       - name: Validate the description
         run: kiwi-ng image info --description "kiwi/$PROFILE"
