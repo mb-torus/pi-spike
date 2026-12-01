@@ -2,7 +2,7 @@
 # Criterion 4: the CIS role still runs in the throwaway hardening VM, between KIWI's prepare and
 # create. Reuses the existing roles (image_vm_disk, the Packer "harden" build, image_seal) with
 # KIWI's prepared root as the base rootfs instead of mmdebstrap's. Run as root, amd64, from the
-# repo root, after:  kiwi-ng --profile amd64 system prepare --description kiwi --root work/root
+# repo root, after:  kiwi-ng system prepare --description kiwi/amd64 --root work/root
 set -euo pipefail
 repo=$PWD
 W=$repo/work

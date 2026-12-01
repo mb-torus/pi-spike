@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spike description: Ubuntu 24.04 for the Raspberry Pi 5 from the pinned snapshot. Needs KIWI 10+ (partitions element). -->
+<image schemaversion="8.0" name="spike-noble-rpi5">
+  <description type="system">
+    <author>spike</author>
+    <contact>none@example.invalid</contact>
+    <specification>KIWI NG spike, Ubuntu 24.04 from snapshot.ubuntu.com</specification>
+  </description>
+
+  <preferences>
+    <version>1.0.0</version>
+    <packagemanager>apt</packagemanager>
+    <timezone>UTC</timezone>
+    <rpm-check-signatures>false</rpm-check-signatures>
+  </preferences>
+
+  <!-- Pi 5: boots the kernel straight from the firmware partition, no U-Boot, no GRUB.
+       KIWI is asked for a plain FAT boot partition and nothing else (the question under test). -->
+  <preferences>
+    <type image="oem" filesystem="ext4" firmware="custom" rootfs_label="root"
+          initrd_system="none" bootpartition="false">
+      <bootloader name="custom"/>
+      <oemconfig>
+        <oem-resize>false</oem-resize>
+      </oemconfig>
+      <size unit="M">4096</size>
+      <partitions>
+        <partition name="firmware" size="256" mountpoint="/boot/firmware" filesystem="fat32" label="firmware"/>
+      </partitions>
+    </type>
+  </preferences>
+
+  <!-- Same unified tree on both architectures; noble, -updates and -security as the pin. -->
+  <repository type="apt-deb" alias="noble-security" distribution="noble-security" components="main universe restricted multiverse" repository_gpgcheck="false">
+    <source path="https://snapshot.ubuntu.com/ubuntu/20260901T000000Z"/>
+  </repository>
+  <repository type="apt-deb" alias="noble-updates" distribution="noble-updates" components="main universe restricted multiverse" repository_gpgcheck="false">
+    <source path="https://snapshot.ubuntu.com/ubuntu/20260901T000000Z"/>
+  </repository>
+  <repository type="apt-deb" alias="noble" distribution="noble" components="main universe restricted multiverse" repository_gpgcheck="false">
+    <source path="https://snapshot.ubuntu.com/ubuntu/20260901T000000Z"/>
+  </repository>
+
+  <packages type="bootstrap">
+    <package name="ubuntu-keyring"/>
+    <package name="ca-certificates"/>
+  </packages>
+
+  <!-- GENERATED from config/packages.yml by kiwi/gen_packages.py. Do not edit. -->
+  <packages type="image">
+    <package name="apt"/>
+    <package name="systemd"/>
+    <package name="systemd-sysv"/>
+    <package name="systemd-resolved"/>
+    <package name="udev"/>
+    <package name="dbus"/>
+    <package name="netplan.io"/>
+    <package name="iproute2"/>
+    <package name="isc-dhcp-client"/>
+    <package name="openssh-server"/>
+    <package name="cloud-init"/>
+    <package name="chrony"/>
+    <package name="cloud-guest-utils"/>
+    <package name="e2fsprogs"/>
+    <package name="ca-certificates"/>
+    <package name="curl"/>
+    <package name="less"/>
+    <package name="vim-tiny"/>
+    <package name="python3"/>
+    <package name="python3-apt"/>
+    <package name="procps"/>
+    <package name="sudo"/>
+    <package name="gnupg"/>
+    <package name="nftables"/>
+    <package name="auditd"/>
+    <package name="audispd-plugins"/>
+    <package name="apparmor"/>
+    <package name="apparmor-utils"/>
+    <package name="rsyslog"/>
+    <package name="acl"/>
+    <package name="cron"/>
+    <package name="logrotate"/>
+    <package name="libpam-pwquality"/>
+    <package name="systemd-journal-remote"/>
+    <package name="aide"/>
+    <package name="aide-common"/>
+    <package name="iptables"/>
+    <package name="unattended-upgrades"/>
+  </packages>
+
+  <packages type="image">
+    <package name="linux-image-raspi"/>
+    <package name="linux-firmware-raspi"/>
+    <package name="initramfs-tools"/>
+    <package name="cloud-guest-utils"/>
+    <package name="flash-kernel"/>
+    <package name="u-boot-tools"/>
+  </packages>
+</image>

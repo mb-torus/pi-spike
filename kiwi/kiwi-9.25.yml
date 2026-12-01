@@ -1,0 +1,7 @@
+# /etc/kiwi.yml for Ubuntu's own KIWI 9.25.22. Its runtime checks look for the dracut module
+# packages by their openSUSE names (dracut-kiwi-*). Ubuntu ships the same modules, same version,
+# as kiwi-dracut-*. The image lists Ubuntu's names, so these two name checks are switched off.
+# This is a supported KIWI setting, not a patch.
+runtime_checks:
+  - disable: check_dracut_module_for_disk_oem_in_package_list
+  - disable: check_dracut_module_for_oem_install_in_package_list

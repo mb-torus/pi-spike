@@ -23,10 +23,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y debootstrap ubuntu-keyring gnupg parted dosfstools e2fsprogs \
             mtools xorriso squashfs-tools qemu-utils kpartx qemu-system-x86 kmod rsync zstd \
-            python3-venv python3-dev gcc libxml2-dev libxslt1-dev libkrb5-dev git
-          sudo python3 -m venv /opt/kiwi
-          sudo /opt/kiwi/bin/pip install --no-cache-dir kiwi==11.1.26
-          sudo ln -s /opt/kiwi/bin/kiwi-ng /usr/local/bin/kiwi-ng
+            python3-venv git kiwi kiwi-systemdeps
+          sudo cp kiwi/kiwi-9.25.yml /etc/kiwi.yml
           sudo python3 -m venv /opt/ansible
           sudo /opt/ansible/bin/pip install --no-cache-dir -r ansible/requirements.txt
           sudo ln -s /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-galaxy /usr/local/bin/
@@ -37,7 +35,7 @@ jobs:
           sudo chmod a+rw /dev/kvm 2>/dev/null || true
 
       - name: kiwi-ng system prepare
-        run: sudo kiwi-ng --profile amd64 system prepare --description kiwi --root work/root 2>&1 | tee prepare.log; exit "${PIPESTATUS[0]}"
+        run: sudo kiwi-ng system prepare --description kiwi/amd64 --root work/root 2>&1 | tee prepare.log; exit "${PIPESTATUS[0]}"
 
       - name: Harden in the VM, seal
         env:
@@ -45,7 +43,7 @@ jobs:
         run: sudo env "PATH=$PATH" "PACKER_GITHUB_API_TOKEN=$PACKER_GITHUB_API_TOKEN" scripts/harden-amd64.sh 2>&1 | tee harden.log; exit "${PIPESTATUS[0]}"
 
       - name: kiwi-ng system create from the hardened root
-        run: sudo kiwi-ng --profile amd64 system create --root work/rootfs --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
+        run: sudo kiwi-ng system create --root work/rootfs --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
 
       - name: List outputs
         if: always()

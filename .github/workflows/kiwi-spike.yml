@@ -16,7 +16,10 @@ jobs:
         # host: which KIWI runs the build. archive = Ubuntu's own kiwi 9.25.22; pypi = 11.1.26.
         # Both use the archive's kiwi-dracut-* modules inside the image.
         include:
-          - {profile: amd64, runner: ubuntu-24.04, host: pypi}
+          # amd64: Ubuntu's KIWI 9.25.22, the same version as the kiwi-dracut-* modules in the
+          # image (KIWI 11's install ISO is not readable by the 9.25 dump module: .sha256 vs .md5).
+          # rpi5: KIWI 11 (needs <partitions>); no dracut in that image, so no skew.
+          - {profile: amd64, runner: ubuntu-24.04, host: archive}
           - {profile: rpi5, runner: ubuntu-24.04-arm, host: pypi}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -35,6 +38,7 @@ jobs:
             mtools xorriso squashfs-tools qemu-utils kpartx
           if [ "$HOST" = archive ]; then
             sudo apt-get install -y kiwi kiwi-systemdeps
+            sudo cp kiwi/kiwi-9.25.yml /etc/kiwi.yml
           else
             sudo apt-get install -y python3-venv python3-dev gcc libxml2-dev libxslt1-dev libkrb5-dev
             sudo python3 -m venv /opt/kiwi
@@ -48,15 +52,15 @@ jobs:
       # exercised here.
       - name: Make the installer unattended (CI copy of the description)
         if: matrix.profile == 'amd64'
-        run: sed -i 's#<oem-unattended>false#<oem-unattended>true#' kiwi/config.xml
+        run: sed -i 's#<oem-unattended>false#<oem-unattended>true#' kiwi/amd64/config.xml
 
       - name: Validate the description
-        run: kiwi-ng --profile "$PROFILE" image info --description kiwi
+        run: kiwi-ng image info --description "kiwi/$PROFILE"
 
       # Criterion 3 starts here: where does every package come from?
       - name: kiwi-ng system prepare
         id: prepare
-        run: sudo kiwi-ng --debug --profile "$PROFILE" system prepare --description kiwi --root work/root 2>&1 | tee prepare.log; exit "${PIPESTATUS[0]}"
+        run: sudo kiwi-ng --debug system prepare --description "kiwi/$PROFILE" --root work/root 2>&1 | tee prepare.log; exit "${PIPESTATUS[0]}"
 
       - name: Record package origins
         if: steps.prepare.outcome == 'success'
@@ -72,7 +76,7 @@ jobs:
       - name: kiwi-ng system create
         id: create
         if: steps.prepare.outcome == 'success'
-        run: sudo kiwi-ng --debug --profile "$PROFILE" system create --root work/root --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
+        run: sudo kiwi-ng --debug system create --root work/root --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
 
       - name: ISO test (install to a blank drive in QEMU, then boot it)
         id: isotest
