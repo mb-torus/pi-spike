@@ -16,10 +16,23 @@ common=(-machine q35 -accel "$accel" -m 4096 -smp 2 -display none -no-reboot
         -drive file=target.qcow2,if=virtio,format=qcow2)
 
 echo "== phase 1: boot the ISO, install to the blank drive (accel=$accel)"
-rc=0
-timeout 2400 qemu-system-x86_64 "${common[@]}" -cdrom "$iso" -boot d -serial file:iso-install.log || rc=$?
+# KIWI's install ISO defaults to "Boot from Hard Disk" (so stray install media cannot wipe a
+# machine); the installer is the second entry. Pick it through the QEMU monitor.
+rm -f mon.sock iso-install.log
+timeout 1800 qemu-system-x86_64 "${common[@]}" -cdrom "$iso" -boot d -serial file:iso-install.log \
+  -monitor unix:mon.sock,server,nowait &
+q=$!
+for _ in $(seq 1 60); do grep -qa 'GNU GRUB' iso-install.log 2>/dev/null && break; sleep 2; done
+sleep 3
+python3 - <<'PY'
+import socket, time
+s = socket.socket(socket.AF_UNIX); s.connect("mon.sock"); time.sleep(0.5); s.recv(4096)
+for k in ("down", "ret"):
+    s.send(f"sendkey {k}\n".encode()); time.sleep(1)
+PY
+rc=0; wait $q || rc=$?
 echo "installer qemu exit: $rc"
-tail -40 iso-install.log || true
+tail -c 3000 iso-install.log | tr -d '\033' | tail -30 || true
 # The installer reboots when it is done; -no-reboot makes qemu exit then (rc 0).
 [ "$rc" = 0 ] || { echo "installer did not finish cleanly"; exit 1; }
 
