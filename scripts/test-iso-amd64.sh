@@ -4,6 +4,9 @@
 # kiwi-ng system create put the ISO in work/out.
 set -euo pipefail
 iso=$(ls work/out/*.install.iso | head -1)
+echo "== ISO boot records and EFI contents"
+xorriso -indev "$iso" -report_el_torito plain -find / -maxdepth 3 -name '*.efi*' -o -maxdepth 3 -name 'grub*.cfg' 2>&1 | tail -40 || true
+xorriso -indev "$iso" -report_el_torito as_mkisofs 2>&1 | tail -15 || true
 accel=tcg; [ -w /dev/kvm ] && accel=kvm
 code=/usr/share/OVMF/OVMF_CODE_4M.fd
 cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
