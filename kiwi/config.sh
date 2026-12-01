@@ -5,6 +5,10 @@
 # needs a booted VM (see README).
 set -euo pipefail
 
+# KIWI writes /etc/fstab at create time, so the prepared root has none. The CIS role reads it
+# in the hardening VM and fails without one (a finding: the VM step needs this placeholder).
+[ -e /etc/fstab ] || printf '# placeholder; kiwi-ng system create writes the real one\n' > /etc/fstab
+
 case ",${kiwi_profiles:-}," in
   *,rpi5,*) ;;
   *) exit 0 ;;
