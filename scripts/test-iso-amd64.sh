@@ -34,7 +34,7 @@ for k in ("down", "ret"):
     s.send(f"sendkey {k}\n".encode()); time.sleep(1)
 PY
 sleep 5
-if grep -qa 'Boot from Hard Disk' <(tail -c 2000 iso-install.log) && ! grep -qa 'Linux version\|Loading' <(tail -c 4000 iso-install.log); then
+if ! grep -qaE 'Linux version|EFI stub|dracut' iso-install.log; then
   echo "monitor keys not taken; sending down+enter on the serial line"
   python3 - <<'PY'
 import socket, time
@@ -43,6 +43,8 @@ for b in (b"\x1b[B", b"\r"):
     s.send(b); time.sleep(1)
 s.close()
 PY
+  sleep 10
+  grep -qaE 'Linux version|EFI stub|dracut' iso-install.log && echo "serial keys taken" || echo "serial keys not taken either"
 fi
 rc=0; wait $q || rc=$?
 echo "installer qemu exit: $rc"
