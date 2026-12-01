@@ -1,0 +1,35 @@
+#!/bin/bash
+# Criterion 2: the amd64 installer ISO boots, writes the image to a blank drive, and the written
+# drive boots. QEMU + OVMF (UEFI), serial console. Run from the repo root after
+# kiwi-ng system create put the ISO in work/out.
+set -euo pipefail
+iso=$(ls work/out/*.install.iso | head -1)
+accel=tcg; [ -w /dev/kvm ] && accel=kvm
+code=/usr/share/OVMF/OVMF_CODE_4M.fd
+cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+qemu-img create -q -f qcow2 target.qcow2 16G
+common=(-machine q35 -accel "$accel" -m 4096 -smp 2 -display none -no-reboot
+        -drive if=pflash,format=raw,readonly=on,file=$code -drive if=pflash,format=raw,file=vars.fd
+        -drive file=target.qcow2,if=virtio,format=qcow2)
+
+echo "== phase 1: boot the ISO, install to the blank drive (accel=$accel)"
+rc=0
+timeout 2400 qemu-system-x86_64 "${common[@]}" -cdrom "$iso" -boot d -serial file:iso-install.log || rc=$?
+echo "installer qemu exit: $rc"
+tail -40 iso-install.log || true
+# The installer reboots when it is done; -no-reboot makes qemu exit then (rc 0).
+[ "$rc" = 0 ] || { echo "installer did not finish cleanly"; exit 1; }
+
+echo "== phase 2: boot the installed drive, no ISO"
+timeout 900 qemu-system-x86_64 "${common[@]}" -serial file:disk-boot.log &
+q=$!
+ok=no
+for _ in $(seq 1 90); do
+  if grep -qE 'login:' disk-boot.log 2>/dev/null; then ok=yes; break; fi
+  kill -0 $q 2>/dev/null || break
+  sleep 10
+done
+kill $q 2>/dev/null || true
+tail -30 disk-boot.log || true
+[ "$ok" = yes ] || { echo "installed drive did not reach a login prompt"; exit 1; }
+echo "PASS: ISO installed and the drive booted to a login prompt"
