@@ -70,7 +70,7 @@ jobs:
       # Criterion 3 starts here: where does every package come from?
       - name: kiwi-ng system prepare
         id: prepare
-        run: sudo kiwi-ng --debug system prepare --description "kiwi/$PROFILE" --root work/root 2>&1 | tee prepare.log; exit "${PIPESTATUS[0]}"
+        run: sudo scripts/prepare-retry.sh "kiwi/$PROFILE" work/root --debug
 
       - name: Record package origins
         if: steps.prepare.outcome == 'success'

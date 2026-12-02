@@ -35,7 +35,7 @@ jobs:
           sudo chmod a+rw /dev/kvm 2>/dev/null || true
 
       - name: kiwi-ng system prepare
-        run: sudo kiwi-ng system prepare --description kiwi/amd64 --root work/root 2>&1 | tee prepare.log; exit "${PIPESTATUS[0]}"
+        run: sudo scripts/prepare-retry.sh kiwi/amd64 work/root
 
       - name: Harden in the VM, seal
         env:
