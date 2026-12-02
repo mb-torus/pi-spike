@@ -3,12 +3,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      iso_from_run:
+        description: "Skip the build and test the ISO from this earlier run ID (the ISO test only)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   kiwi:
+    if: inputs.iso_from_run == ''
     name: kiwi (${{ matrix.profile }}, ${{ matrix.host }})
     strategy:
       fail-fast: false
@@ -22,7 +28,8 @@ jobs:
           - {profile: amd64, runner: ubuntu-24.04, host: archive}
           - {profile: rpi5, runner: ubuntu-24.04-arm, host: pypi}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # snapshot.ubuntu.com can be slow: prepare took 69 min on 2026-12-02 against ~4 normally.
+    timeout-minutes: 120
     env:
       PROFILE: ${{ matrix.profile }}
       HOST: ${{ matrix.host }}
@@ -81,13 +88,16 @@ jobs:
         if: steps.prepare.outcome == 'success'
         run: sudo kiwi-ng --debug system create --root work/root --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
 
-      - name: ISO test (install to a blank drive in QEMU, then boot it)
-        id: isotest
+      # The ISO goes to its own job, so a slow build cannot eat the test's time, and the test can
+      # be rerun on its own (gh run rerun --job, or workflow_dispatch with iso_from_run).
+      - name: Upload the installer ISO
         if: matrix.profile == 'amd64' && steps.create.outcome == 'success'
-        run: |
-          sudo apt-get install -y qemu-system-x86 ovmf
-          sudo chmod a+rw /dev/kvm 2>/dev/null || true
-          sudo scripts/test-iso-amd64.sh 2>&1 | tee iso-test.log; exit "${PIPESTATUS[0]}"
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-iso-amd64
+          path: work/out/*.install.iso
+          compression-level: 0
+          retention-days: 7
 
       - name: List outputs
         if: always()
@@ -105,5 +115,37 @@ jobs:
             packages.txt
             sources.txt
             policy.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Criterion 2: the installer ISO boots, writes the image to a blank drive, and that drive boots.
+  iso-test:
+    needs: kiwi
+    if: always() && (needs.kiwi.result == 'success' || needs.kiwi.result == 'failure' || inputs.iso_from_run != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: install-iso-amd64
+          path: work/out
+          run-id: ${{ inputs.iso_from_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: ISO test (install to a blank drive in QEMU, then boot it)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf xorriso qemu-utils
+          sudo chmod a+rw /dev/kvm 2>/dev/null || true
+          sudo scripts/test-iso-amd64.sh 2>&1 | tee iso-test.log; exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iso-test-logs
+          path: |
+            *.log
           if-no-files-found: ignore
           retention-days: 7

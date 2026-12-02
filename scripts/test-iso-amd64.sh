@@ -21,6 +21,10 @@ echo "== phase 1: boot the ISO, install to the blank drive (accel=$accel)"
 rm -f iso-install.log
 timeout 1800 qemu-system-x86_64 "${common[@]}" -cdrom "$iso" -boot d -serial file:iso-install.log &
 q=$!
+# Show progress every 60 s, so a cancelled or stuck run still shows where it was.
+( while kill -0 $q 2>/dev/null; do sleep 60
+    echo "-- $(date -u +%T) serial tail:"; tail -c 2000 iso-install.log 2>/dev/null \
+      | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\033' | tr -s ' ' | tail -4; done ) &
 rc=0; wait $q || rc=$?
 echo "installer qemu exit: $rc"
 tail -c 3000 iso-install.log | tr -d '\033' | tail -30 || true
