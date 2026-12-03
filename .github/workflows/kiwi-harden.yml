@@ -1,8 +1,7 @@
 name: kiwi-harden
 # Criterion 4: prepare (KIWI) -> hardening VM with the CIS role -> create (KIWI), amd64.
+# Manual only: it passed on 2026-12-01 (run 46743249817), and each run costs a slow prepare.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

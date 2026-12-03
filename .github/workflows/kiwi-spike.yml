@@ -57,12 +57,13 @@ jobs:
       # Test only. The shipped ISO's menu defaults to "Boot from Hard Disk" and the installer asks
       # for the target drive. The CI copy defaults to the installer (installboot="install") and
       # installs to the only drive (oem-unattended), so QEMU needs no keyboard. The menu choice
-      # and the drive prompt are not exercised here.
+      # and the drive prompt are not exercised here. oem-shutdown powers off after the install so
+      # QEMU exits; without it KIWI kexecs straight into the installed system (seen locally).
       - name: Make the installer start on its own (CI copy of the description)
         if: matrix.profile == 'amd64'
         run: |
-          sed -i 's#<oem-unattended>false#<oem-unattended>true#; s#installiso="true"#installiso="true" installboot="install"#; s#<bootloader name="grub2" #<bootloader name="grub2" timeout="5" #' kiwi/amd64/config.xml
-          grep -n 'installboot\|oem-unattended\|bootloader' kiwi/amd64/config.xml
+          sed -i 's#<oem-unattended>false</oem-unattended>#<oem-unattended>true</oem-unattended><oem-shutdown>true</oem-shutdown>#; s#installiso="true"#installiso="true" installboot="install"#; s#<bootloader name="grub2" #<bootloader name="grub2" timeout="5" #' kiwi/amd64/config.xml
+          grep -n 'installboot\|oem-unattended\|oem-shutdown\|bootloader' kiwi/amd64/config.xml
 
       - name: Validate the description
         run: kiwi-ng image info --description "kiwi/$PROFILE"
