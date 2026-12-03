@@ -87,7 +87,11 @@ jobs:
       - name: kiwi-ng system create
         id: create
         if: steps.prepare.outcome == 'success'
-        run: sudo kiwi-ng --debug system create --root work/root --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
+        # prepare stores only config.xml and config.sh in work/root/image; create reads the
+        # description from there, so the custom GRUB template has to be copied in.
+        run: |
+          [ ! -f "kiwi/$PROFILE/install.grub.template" ] || sudo cp "kiwi/$PROFILE/install.grub.template" work/root/image/
+          sudo kiwi-ng --debug system create --root work/root --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
 
       # Criterion 1 needs the image on real hardware. KIWI 11 writes the custom FAT32 firmware
       # partition with MBR type 83 (Linux); the Pi bootloader looks for a FAT type, so set 0c
@@ -99,7 +103,7 @@ jobs:
           sudo sfdisk --part-type "$raw" 1 c
           sudo sfdisk -d "$raw"
           sudo zstd -T0 -10 --rm "$raw" -o work/out/spike-rpi5.img.zst
-          sha256sum work/out/spike-rpi5.img.zst | tee work/out/spike-rpi5.img.zst.sha256
+          sha256sum work/out/spike-rpi5.img.zst | sudo tee work/out/spike-rpi5.img.zst.sha256
 
       - name: Upload the Pi image
         if: matrix.profile == 'rpi5' && steps.create.outcome == 'success'

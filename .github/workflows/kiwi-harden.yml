@@ -42,7 +42,9 @@ jobs:
         run: sudo env "PATH=$PATH" "PACKER_GITHUB_API_TOKEN=$PACKER_GITHUB_API_TOKEN" scripts/harden-amd64.sh 2>&1 | tee harden.log; exit "${PIPESTATUS[0]}"
 
       - name: kiwi-ng system create from the hardened root
-        run: sudo kiwi-ng system create --root work/rootfs --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
+        run: |
+          sudo cp kiwi/amd64/install.grub.template work/rootfs/image/
+          sudo kiwi-ng system create --root work/rootfs --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
 
       - name: List outputs
         if: always()
