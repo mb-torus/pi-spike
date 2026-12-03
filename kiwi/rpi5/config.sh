@@ -47,7 +47,7 @@ cat > /usr/local/sbin/spike-evidence <<'EOF'
   echo "model: $(tr -d '\0' 2>/dev/null < /proc/device-tree/model)"
   uname -a
   echo "--- cmdline"; cat /proc/cmdline
-  echo "--- mounts"; findmnt -n -o TARGET,SOURCE,FSTYPE / /boot/firmware
+  echo "--- mounts"; for m in / /boot/firmware; do findmnt -n -o TARGET,SOURCE,FSTYPE "$m"; done
   echo "--- /boot/firmware"; ls -la /boot/firmware
   echo "--- block devices"; lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT
   echo "--- failed units"; systemctl --failed --no-legend --plain
