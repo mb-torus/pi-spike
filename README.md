@@ -73,7 +73,7 @@ Fill in when done, then copy a short version back to the private project.
 Where it got stuck:
 - **snapshot.ubuntu.com** on 2026-12-02: bursts of 503 and ~7 s per file. `system prepare` took 50–70 min against ~4 normally; added `scripts/prepare-retry.sh`. This hits mmdebstrap equally and is not a KIWI finding, but a mirror or package cache in CI would help either pipeline.
 - **Two KIWI versions:** Ubuntu ships 9.25.22 (2024). The Pi layout needs ≥10, the ISO needs the host KIWI to match the in-image 9.25 dracut modules. One description cannot serve both targets with one tool version.
-- **Installer ISO in CI:** several iterations on GRUB menu defaults before an unattended install.
+- **Installer ISO in CI:** several CI rounds were spent on GRUB menu defaults and timeouts before the real cause was found by taking the ISO apart and booting it locally: KIWI 9.25 calls `linuxefi`, which Ubuntu 24.04's GRUB does not have.
 
 Recommendation: **keep mmdebstrap** (IMAGE-003-base-from-mmdebstrap). The answer to the spike's question is no: KIWI builds all three outputs from the snapshot archive, but not without workarounds, and it brings little that we do not already write ourselves.
 - Two KIWI versions are needed (Ubuntu's 9.25.22 for the ISO, PyPI's 11.1.26 for the Pi layout), and Ubuntu's 9.25 has three `linuxefi`/template bugs on 24.04 that we patch around.
