@@ -17,7 +17,7 @@
   <preferences>
     <type image="oem" filesystem="ext4" firmware="uefi" kernelcmdline="console=tty0 console=ttyS0,115200"
           initrd_system="dracut" installiso="true" bootpartition="false">
-      <bootloader name="grub2"/>
+      <bootloader name="grub2" grub_template="install.grub.template"/>
       <oemconfig>
         <oem-systemsize>4096</oem-systemsize>
         <oem-unattended>false</oem-unattended>

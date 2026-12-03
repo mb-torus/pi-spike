@@ -42,7 +42,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y debootstrap ubuntu-keyring gnupg parted dosfstools e2fsprogs \
-            mtools xorriso squashfs-tools qemu-utils kpartx
+            mtools xorriso squashfs-tools qemu-utils kpartx zstd
           if [ "$HOST" = archive ]; then
             sudo apt-get install -y kiwi kiwi-systemdeps
             sudo cp kiwi/kiwi-9.25.yml /etc/kiwi.yml
@@ -61,7 +61,7 @@ jobs:
       - name: Make the installer start on its own (CI copy of the description)
         if: matrix.profile == 'amd64'
         run: |
-          sed -i 's#<oem-unattended>false#<oem-unattended>true#; s#installiso="true"#installiso="true" installboot="install"#; s#<bootloader name="grub2"/>#<bootloader name="grub2" timeout="5"/>#' kiwi/amd64/config.xml
+          sed -i 's#<oem-unattended>false#<oem-unattended>true#; s#installiso="true"#installiso="true" installboot="install"#; s#<bootloader name="grub2" #<bootloader name="grub2" timeout="5" #' kiwi/amd64/config.xml
           grep -n 'installboot\|oem-unattended\|bootloader' kiwi/amd64/config.xml
 
       - name: Validate the description
@@ -87,6 +87,29 @@ jobs:
         id: create
         if: steps.prepare.outcome == 'success'
         run: sudo kiwi-ng --debug system create --root work/root --target-dir work/out 2>&1 | tee create.log; exit "${PIPESTATUS[0]}"
+
+      # Criterion 1 needs the image on real hardware. KIWI 11 writes the custom FAT32 firmware
+      # partition with MBR type 83 (Linux); the Pi bootloader looks for a FAT type, so set 0c
+      # (FAT32 LBA) here. A workaround outside KIWI: record it in the findings.
+      - name: Pi image for flashing (partition type fix, zstd)
+        if: matrix.profile == 'rpi5' && steps.create.outcome == 'success'
+        run: |
+          raw=$(ls work/out/*.raw)
+          sudo sfdisk --part-type "$raw" 1 c
+          sudo sfdisk -d "$raw"
+          sudo zstd -T0 -10 --rm "$raw" -o work/out/spike-rpi5.img.zst
+          sha256sum work/out/spike-rpi5.img.zst | tee work/out/spike-rpi5.img.zst.sha256
+
+      - name: Upload the Pi image
+        if: matrix.profile == 'rpi5' && steps.create.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpi5-image
+          path: |
+            work/out/spike-rpi5.img.zst
+            work/out/spike-rpi5.img.zst.sha256
+          compression-level: 0
+          retention-days: 7
 
       # The ISO goes to its own job, so a slow build cannot eat the test's time, and the test can
       # be rerun on its own (gh run rerun --job, or workflow_dispatch with iso_from_run).
