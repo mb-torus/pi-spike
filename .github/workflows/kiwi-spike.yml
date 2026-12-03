@@ -103,7 +103,7 @@ jobs:
           sudo sfdisk --part-type "$raw" 1 c
           sudo sfdisk -d "$raw"
           sudo zstd -T0 -10 --rm "$raw" -o work/out/spike-rpi5.img.zst
-          sha256sum work/out/spike-rpi5.img.zst | sudo tee work/out/spike-rpi5.img.zst.sha256
+          (cd work/out && sha256sum spike-rpi5.img.zst | sudo tee spike-rpi5.img.zst.sha256)
 
       - name: Upload the Pi image
         if: matrix.profile == 'rpi5' && steps.create.outcome == 'success'
