@@ -65,11 +65,19 @@ Fill in when done, then copy a short version back to the private project.
 
 | Criterion | Result | Notes |
 |---|---|---|
-| 1 Pi 5 boots | | |
-| 2 Installer ISO | | |
-| 3 Archive-only packages | | |
-| 4 CIS in VM | | |
+| 1 Pi 5 boots | **Builds; hardware boot not tried** | KIWI 11.1.26 (PyPI) builds a 4 GB image: FAT32 `firmware` partition + ext4 root, `firmware="custom"`, `bootloader name="custom"`, no U-Boot, no GRUB, no dracut. The boot payload (flash-kernel with `FK_FORCE`/`FK_IGNORE_EFI`, `config.txt`, `cmdline.txt`, device trees) is our own code in `config.sh`, so KIWI adds nothing here over mmdebstrap. Workaround: KIWI writes the FAT partition as MBR type `83`; CI resets it to `0c`. Flashable image: artifact `rpi5-image` of run 47011761210 (`spike-rpi5.img.zst`, 934 MiB, sha256 alongside; expires 2026-12-10). Needs KIWI 11 from PyPI (Ubuntu's 9.25 has no `<partitions>`). |
+| 2 Installer ISO | **Pass in CI, with workarounds** | KIWI 9.25.22 from Ubuntu's archive builds a hybrid BIOS/UEFI `install.iso` (~1.3 GB) using dracut + `kiwi-dracut-oem-dump`. Must be Ubuntu's 9.25 on the host: KIWI 11's ISO is unreadable by the archive's 9.25 dump module (`.sha256` vs `.md5`). Switches the image from initramfs-tools to dracut. Run 47014405999: the ISO boots under UEFI (QEMU/OVMF), the installer writes the blank drive and powers off, and the drive then boots on its own to `login:`. Not exercised: the menu default and the drive prompt (CI sets `installboot`, `oem-unattended`). Three KIWI 9.25-on-Ubuntu bugs had to be worked around: (a) the ISO menu uses `linuxefi`/`initrdefi`, which Ubuntu 24.04's GRUB 2.12 lacks, so Install fails and GRUB sits at the menu: fixed with `grub_template` (KIWI's own non-hybrid template); (b) KIWI applies the same `linuxefi` rewrite to the installed disk's `grub.cfg`, after its last hook, so the disk never boots: undone by a 4-line `/etc/grub.d/01_no_linuxefi` in `config.sh` (local cold boot reaches `login:`); (c) `grub_template` is not copied into the stored description, so `create` cannot find it: copied in by the workflow. Also: without `oem-reboot`/`oem-shutdown` the installer kexecs into the new system. |
+| 3 Archive-only packages | **Pass, with caveats** | Every package is from `snapshot.ubuntu.com/ubuntu/20260901T000000Z` (amd64 `apt-cache policy`: only that origin). dracut and `kiwi-dracut-*` are in Ubuntu's universe. Caveats: `repository_gpgcheck="false"` on every repository (spike shortcut, not tested with signing on); the Pi build's host tool is KIWI 11 from PyPI. |
+| 4 CIS in VM | **Pass** | `kiwi-harden` run 46743249817: `system prepare`, then the existing VM disk + Packer + ansible-lockdown UBUNTU24-CIS (ok=397, changed=165, failed=0), seal, then `system create` from the hardened root. The audit scan was skipped, so no CIS score. As expected, this is the current three-step structure with KIWI in place of mmdebstrap. |
 
 Where it got stuck:
+- **snapshot.ubuntu.com** on 2026-12-02: bursts of 503 and ~7 s per file. `system prepare` took 50–70 min against ~4 normally; added `scripts/prepare-retry.sh`. This hits mmdebstrap equally and is not a KIWI finding, but a mirror or package cache in CI would help either pipeline.
+- **Two KIWI versions:** Ubuntu ships 9.25.22 (2024). The Pi layout needs ≥10, the ISO needs the host KIWI to match the in-image 9.25 dracut modules. One description cannot serve both targets with one tool version.
+- **Installer ISO in CI:** several iterations on GRUB menu defaults before an unattended install.
 
-Recommendation:
+Recommendation: **keep mmdebstrap** (IMAGE-003-base-from-mmdebstrap). The answer to the spike's question is no: KIWI builds all three outputs from the snapshot archive, but not without workarounds, and it brings little that we do not already write ourselves.
+- Two KIWI versions are needed (Ubuntu's 9.25.22 for the ISO, PyPI's 11.1.26 for the Pi layout), and Ubuntu's 9.25 has three `linuxefi`/template bugs on 24.04 that we patch around.
+- The amd64 image switches from initramfs-tools to dracut and gains `kiwi-dracut-*`.
+- The Pi boot payload is still our own code, and the CIS step is still the VM between prepare and create: the same three-step pipeline under a different tool.
+- Option for the owner: KIWI's installer ISO does work, so it could be used **only** to build the bare-metal installer ISO (PROVISION-015-baremetal-installer-iso), but it would install KIWI's image, not our `.img.zst`. The plan's fallback (a small live image that carries the `.img.zst` and a writer script) stays simpler.
+- Still open: criterion 1 on real hardware (flash `rpi5-image`), and repository signing (`repository_gpgcheck`) was never turned on.
